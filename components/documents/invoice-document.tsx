@@ -99,6 +99,12 @@ export function InvoiceDocument({
   const cancelled = invoice.status === "cancelled";
   const isDemoUnconfigured = !cancelled && (!company.gstin || company.name === "Not configured");
   const words = invoice.amount_in_words || numberToIndianWords(invoice.grand_total);
+  const totalPairs = items.reduce((sum, item) => sum.plus(d(item.base_quantity || item.quantity)), d(0));
+
+  const colWidths = isInter
+    ? ["3.5%", "13.5%", "18%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "10%", "13.5%"]
+    : ["3.5%", "13.5%", "18%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "4.5%", "6.5%", "4.5%", "8%"];
+  const fillerHeightMm = items.length > 0 && items.length < 16 ? Math.max(8, (16 - items.length) * 4.2) : 0;
 
   return (
     <div className="a4-sheet relative">
@@ -112,190 +118,193 @@ export function InvoiceDocument({
         </div>
       ) : null}
       <div className="eway-content">
-        <div className="inv-top">
-          {showLogo ? (
-            <div className="inv-logo">
-              {company.logo_url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={company.logo_url} alt="" />
-              ) : (
-                <div style={{ border: "1pt solid #000", padding: "2mm", fontSize: "6pt", textAlign: "center" }}>
-                  {company.name.slice(0, 18)}
-                </div>
-              )}
-            </div>
-          ) : null}
-          <div className="inv-company" style={{ paddingRight: showLogo ? "18mm" : 0 }}>
+        {/* Three-section Company Header */}
+        <div className="inv-top-3col">
+          <div className="inv-logo">
+            {showLogo && company.logo_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={company.logo_url} alt="" />
+            ) : (
+              <div className="inv-logo-placeholder">{company.name.slice(0, 2).toUpperCase()}</div>
+            )}
+          </div>
+          <div className="inv-company-center">
             <h1>{company.name}</h1>
-            <div className="inv-address">{addr(company)}</div>
+            {addr(company) ? <div className="inv-address">{addr(company)}</div> : null}
             <div className="inv-legal">
-              {company.gstin ? `GSTIN: ${company.gstin}` : "GSTIN: Not configured"}
-              {company.pan ? `  |  PAN: ${company.pan}` : ""}
-              {company.phone ? `  |  Ph: ${company.phone}` : ""}
-              {company.email ? `  |  ${company.email}` : ""}
+              GSTIN: {company.gstin || "NOT CONFIGURED"}
+              {company.state_code ? `  |  State Code: ${company.state_code}` : ""}
+            </div>
+            <div className="inv-address">
+              {[
+                company.phone ? `Ph: ${company.phone}` : null,
+                company.email ? `Email: ${company.email}` : null,
+              ]
+                .filter(Boolean)
+                .join("  |  ")}
+            </div>
+          </div>
+          <div className="inv-header-right">
+            <div className="inv-doc-badge">
+              {invoice.status === "draft" ? "DRAFT INVOICE" : cancelled ? "CANCELLED" : "TAX INVOICE"}
+            </div>
+            <div className="inv-doc-meta">
+              <div>
+                <span>Invoice No:</span> <strong>{invoice.invoice_number ?? "DRAFT"}</strong>
+              </div>
+              <div>
+                <span>Date:</span> <strong>{formatDate(invoice.invoice_date)}</strong>
+              </div>
+              <div className="inv-copy-tag">Original for Recipient</div>
             </div>
           </div>
         </div>
 
-        <div className="inv-title-bar">
-          <div className="inv-copy">TAX INVOICE</div>
-          <div className="inv-title">TAX INVOICE</div>
-          <div className="inv-copy right">
-            ORIGINAL FOR RECIPIENT
-            {invoice.status === "draft" ? (
-              <>
-                <br />
-                <span style={{ color: "#a00000" }}>DRAFT — NOT ISSUED</span>
-              </>
-            ) : null}
-            {cancelled ? (
-              <>
-                <br />
-                <span style={{ color: "#a00000" }}>CANCELLED</span>
-              </>
-            ) : null}
-          </div>
-        </div>
-
-        <table className="inv-meta">
-          <tbody>
-            <tr>
-              <td className="lbl">Invoice No.</td>
-              <td className="val" style={{ fontWeight: 700 }}>{invoice.invoice_number ?? "DRAFT"}</td>
-              <td className="lbl">Invoice Date</td>
-              <td className="val">{formatDate(invoice.invoice_date)}</td>
-            </tr>
-            <tr>
-              <td className="lbl">Place of Supply</td>
-              <td className="val">
-                {stateName(invoice.place_of_supply_code) || invoice.place_of_supply || "-"}
-                {invoice.place_of_supply_code ? ` (${invoice.place_of_supply_code})` : ""}
-              </td>
-              <td className="lbl">Supply Type</td>
-              <td className="val">{isInter ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)"}</td>
-            </tr>
-            <tr>
-              <td className="lbl">Payment Mode</td>
-              <td className="val" style={{ textTransform: "capitalize" }}>{invoice.payment_type}</td>
-              <td className="lbl">Reverse Charge</td>
-              <td className="val">No</td>
-            </tr>
-            {showTransport && (transport.vehicle_number || transport.transporter_name) ? (
-              <tr>
-                <td className="lbl">Transporter</td>
-                <td className="val">{transport.transporter_name || "-"}</td>
-                <td className="lbl">Vehicle / LR No.</td>
-                <td className="val">
-                  {[transport.vehicle_number, transport.lr_number].filter(Boolean).join(" / ") || "-"}
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
-
+        {/* Receiver & Consignee */}
         <div className="inv-parties">
           <div className="inv-party">
-            <div className="party-head">Billed To</div>
+            <div className="party-head">Details of Receiver | Billed To</div>
             <div className="party-name">{invoice.customer_name}</div>
             <div className="party-line">{invoice.billing_address || "-"}</div>
             <div className="party-line">
               {[invoice.billing_state, invoice.billing_pin_code].filter(Boolean).join(" - ") || "-"}
+              {invoice.billing_state_code ? ` (State Code: ${invoice.billing_state_code})` : ""}
             </div>
-            <div className="party-line party-gstin">
-              GSTIN: {invoice.customer_gstin || "Unregistered"}
-            </div>
+            <div className="party-line party-gstin">GSTIN/UIN: {invoice.customer_gstin || "Unregistered"}</div>
             <div className="party-line">
-              {[invoice.customer_phone, invoice.customer_email].filter(Boolean).join("  |  ")}
+              {[
+                invoice.customer_phone ? `Ph: ${invoice.customer_phone}` : null,
+                transport.transporter_name ? `Transport: ${transport.transporter_name}` : null,
+              ]
+                .filter(Boolean)
+                .join("  |  ")}
             </div>
           </div>
           <div className="inv-party">
-            <div className="party-head">Shipped To</div>
+            <div className="party-head">Details of Consignee | Delivered To</div>
             <div className="party-name">{invoice.customer_name}</div>
             <div className="party-line">{invoice.shipping_address || invoice.billing_address || "-"}</div>
             <div className="party-line">
               {[invoice.shipping_state, invoice.shipping_pin_code].filter(Boolean).join(" - ") || "-"}
+              {invoice.shipping_state_code ? ` (State Code: ${invoice.shipping_state_code})` : ""}
             </div>
-            <div className="party-line party-gstin">&nbsp;</div>
+            <div className="party-line party-gstin">GSTIN/UIN: {invoice.customer_gstin || "Unregistered"}</div>
             <div className="party-line">
-              {showTransport && transport.dispatch_location
-                ? `Dispatch from: ${transport.dispatch_location}`
-                : ""}
+              {[
+                showTransport && transport.transporter_name ? `Transport: ${transport.transporter_name}` : null,
+                showTransport && transport.vehicle_number ? `Veh: ${transport.vehicle_number}` : null,
+              ]
+                .filter(Boolean)
+                .join("  |  ") || "\u00a0"}
             </div>
           </div>
         </div>
 
+        {/* Compact Sales Information Strip */}
+        <table className="inv-sales-strip">
+          <tbody>
+            <tr>
+              <td><span className="slbl">Sales Type:</span> {isInter ? "Inter-State (IGST)" : "Intra-State (GST)"}</td>
+              <td><span className="slbl">Payment Type:</span> <span style={{ textTransform: "capitalize" }}>{invoice.payment_type}</span></td>
+              <td><span className="slbl">Cases:</span> {transport.cases || "-"}</td>
+              <td><span className="slbl">Sales Mode:</span> Wholesale</td>
+              <td><span className="slbl">Pay Terms:</span> {invoice.payment_type === "credit" ? "Credit" : "Immediate"}</td>
+            </tr>
+            <tr>
+              <td><span className="slbl">Transport:</span> {transport.transporter_name || "-"}</td>
+              <td><span className="slbl">Rate:</span> Wholesale</td>
+              <td><span className="slbl">Order Type:</span> Direct</td>
+              <td><span className="slbl">Delivery By:</span> {transport.lr_number ? `LR ${transport.lr_number}` : transport.transport_mode || "Counter / Road"}</td>
+              <td><span className="slbl">Place of Supply:</span> {stateName(invoice.place_of_supply_code) || invoice.place_of_supply || "-"}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        {/* Exact 14-Column (or 12-Column Interstate) Product Table */}
         <table className="inv-table">
           <colgroup>
-            <col style={{ width: "3.5%" }} />
-            <col style={{ width: "22.5%" }} />
-            <col style={{ width: "5.5%" }} />
-            <col style={{ width: "4.5%" }} />
-            <col style={{ width: "5.5%" }} />
-            <col style={{ width: "5%" }} />
-            <col style={{ width: "4.5%" }} />
-            <col style={{ width: "6.5%" }} />
-            <col style={{ width: "5%" }} />
-            <col style={{ width: "8%" }} />
-            <col style={{ width: "5.5%" }} />
-            <col style={{ width: "6%" }} />
-            <col style={{ width: "6%" }} />
-            <col style={{ width: "5%" }} />
-            <col style={{ width: "7%" }} />
+            {colWidths.map((w, idx) => (
+              <col key={idx} style={{ width: w }} />
+            ))}
           </colgroup>
           <thead>
             <tr>
-              <th className="ctr">Sl.</th>
-              <th>Description of Goods</th>
-              <th className="ctr">HSN</th>
-              <th className="ctr">Size</th>
-              <th className="ctr">Colour</th>
-              <th className="num">Qty</th>
-              <th className="ctr">Unit</th>
-              <th className="num">Rate</th>
-              <th className="num">Disc%</th>
-              <th className="num">Taxable</th>
-              <th className="num">GST%</th>
-              <th className="num">CGST</th>
-              <th className="num">SGST</th>
-              <th className="num">IGST</th>
-              <th className="num">Amount</th>
+              <th className="ctr">No.</th>
+              <th>ARTICLE / SIZE / COLOR</th>
+              <th>PRODUCT NAME</th>
+              <th className="ctr">HSN CODE</th>
+              <th className="num">QTY</th>
+              <th className="num">MRP</th>
+              <th className="num">SALES RATE</th>
+              <th className="num">DIS%</th>
+              <th className="num">ADDL DIS</th>
+              <th className="num">AMOUNT</th>
+              {isInter ? (
+                <>
+                  <th className="num">IGST%</th>
+                  <th className="num">IGST AMT</th>
+                </>
+              ) : (
+                <>
+                  <th className="num">CGST%</th>
+                  <th className="num">CGST AMT</th>
+                  <th className="num">SGST%</th>
+                  <th className="num">SGST AMT</th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody>
             {items.length === 0 ? (
               <tr className="inv-empty-row">
-                <td colSpan={15}>No items</td>
+                <td colSpan={colWidths.length}>No items</td>
               </tr>
             ) : (
-              items.map((item) => (
-                <tr key={item.id ?? item.line_no}>
-                  <td className="ctr">{item.line_no}</td>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{item.description}</div>
-                    {item.article_number ? (
-                      <div style={{ fontSize: "6.3pt" }}>Art: {item.article_number}</div>
-                    ) : null}
-                  </td>
-                  <td className="ctr">{item.hsn_code || "-"}</td>
-                  <td className="ctr">{item.size || "-"}</td>
-                  <td className="ctr">{item.colour || "-"}</td>
-                  <td className="num">{qty(item.quantity)}</td>
-                  <td className="ctr">{item.unit}</td>
-                  <td className="num">{rate(item.rate)}</td>
-                  <td className="num">{d(item.discount_percent).toFixed(2)}</td>
-                  <td className="num">{money(item.taxable_amount)}</td>
-                  <td className="num">{taxRate(item.gst_rate)}</td>
-                  <td className="num">{isInter ? "-" : money(item.cgst_amount)}</td>
-                  <td className="num">{isInter ? "-" : money(item.sgst_amount)}</td>
-                  <td className="num">{isInter ? money(item.igst_amount) : "-"}</td>
-                  <td className="num">{money(item.line_total)}</td>
-                </tr>
-              ))
+              <>
+                {items.map((item) => {
+                  const artSpec = [item.article_number, item.size, item.colour].filter(Boolean).join(" / ");
+                  const halfGst = d(item.gst_rate).div(2);
+                  return (
+                    <tr key={item.id ?? item.line_no}>
+                      <td className="ctr">{item.line_no}</td>
+                      <td>{artSpec || "-"}</td>
+                      <td>{item.description}</td>
+                      <td className="ctr">{item.hsn_code || "-"}</td>
+                      <td className="num">{qty(item.quantity)}</td>
+                      <td className="num">{rate(item.mrp)}</td>
+                      <td className="num">{rate(item.rate)}</td>
+                      <td className="num">{d(item.discount_percent).toFixed(2)}</td>
+                      <td className="num">{money(item.discount_amount)}</td>
+                      <td className="num">{money(item.taxable_amount)}</td>
+                      {isInter ? (
+                        <>
+                          <td className="num">{taxRate(item.gst_rate)}</td>
+                          <td className="num">{money(item.igst_amount)}</td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="num">{halfGst.isInteger() ? `${halfGst.toFixed(0)}%` : `${halfGst.toFixed(2)}%`}</td>
+                          <td className="num">{money(item.cgst_amount)}</td>
+                          <td className="num">{halfGst.isInteger() ? `${halfGst.toFixed(0)}%` : `${halfGst.toFixed(2)}%`}</td>
+                          <td className="num">{money(item.sgst_amount)}</td>
+                        </>
+                      )}
+                    </tr>
+                  );
+                })}
+                {fillerHeightMm > 0 ? (
+                  <tr className="inv-filler-row" style={{ height: `${fillerHeightMm}mm` }}>
+                    {colWidths.map((_, idx) => (
+                      <td key={idx}>&nbsp;</td>
+                    ))}
+                  </tr>
+                ) : null}
+              </>
             )}
           </tbody>
           <tfoot>
             <tr>
-              <td className="ctr" colSpan={5}>
+              <td className="ctr" colSpan={4}>
                 Total
               </td>
               <td className="num">
@@ -304,12 +313,21 @@ export function InvoiceDocument({
               <td />
               <td />
               <td />
+              <td className="num">{money(invoice.discount_total)}</td>
               <td className="num">{money(invoice.taxable_total)}</td>
-              <td />
-              <td className="num">{isInter ? "-" : money(invoice.cgst_total)}</td>
-              <td className="num">{isInter ? "-" : money(invoice.sgst_total)}</td>
-              <td className="num">{isInter ? money(invoice.igst_total) : "-"}</td>
-              <td className="num">{money(d(invoice.taxable_total).plus(d(invoice.gst_total)).toFixed(2))}</td>
+              {isInter ? (
+                <>
+                  <td />
+                  <td className="num">{money(invoice.igst_total)}</td>
+                </>
+              ) : (
+                <>
+                  <td />
+                  <td className="num">{money(invoice.cgst_total)}</td>
+                  <td />
+                  <td className="num">{money(invoice.sgst_total)}</td>
+                </>
+              )}
             </tr>
           </tfoot>
         </table>
@@ -317,60 +335,37 @@ export function InvoiceDocument({
         <div className="inv-lower">
           <div className="inv-lower-left">
             <div className="inv-box">
-              <div className="inv-box-title">Amount in words</div>
-              <div className="inv-words">{words}</div>
-            </div>
-
-            <div className="inv-box">
-              <div className="inv-box-title">GST Tax Summary</div>
-              <table className="inv-taxbreak">
-                <thead>
-                  <tr>
-                    <th>GST Rate</th>
-                    <th>Taxable Value</th>
-                    <th>CGST</th>
-                    <th>SGST</th>
-                    <th>IGST</th>
-                    <th>Total Tax</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {taxGroups(items).map((group) => (
-                    <tr key={group.rate}>
-                      <td className="ctr">{group.rate}%</td>
-                      <td>{money(group.taxable)}</td>
-                      <td>{isInter ? "-" : money(group.cgst)}</td>
-                      <td>{isInter ? "-" : money(group.sgst)}</td>
-                      <td>{isInter ? money(group.igst) : "-"}</td>
-                      <td>{money(d(group.cgst).plus(group.sgst).plus(group.igst).toFixed(2))}</td>
-                    </tr>
-                  ))}
-                  {items.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="ctr">
-                        -
-                      </td>
-                    </tr>
-                  ) : null}
-                </tbody>
-              </table>
+              <div className="inv-pairs-row">
+                <span><strong>Total Pairs:</strong> {qty(totalPairs.toFixed(2))}</span>
+                <span><strong>Discount Amount:</strong> ₹ {money(invoice.discount_total)}</span>
+                <span><strong>Additional Discount Amount:</strong> ₹ 0.00</span>
+              </div>
+              <div style={{ marginTop: "1mm" }}>
+                <span className="inv-box-title" style={{ marginRight: "4px" }}>Amount in Words:</span>
+                <span className="inv-words">{words}</span>
+              </div>
             </div>
 
             {showBank ? (
               <div className="inv-box">
                 <div className="inv-box-title">Bank Details</div>
                 <div>
-                  {company.bank_name || "Bank name not configured"}
-                  {company.bank_account_no ? ` | A/c: ${company.bank_account_no}` : ""}
-                  {company.ifsc_code ? ` | IFSC: ${company.ifsc_code}` : ""}
-                  {company.branch_name ? ` | ${company.branch_name}` : ""}
+                  <strong>Bank Account Name:</strong> {company.name}
+                  {"  |  "}
+                  <strong>Bank Name:</strong> {company.bank_name || "-"}
+                </div>
+                <div>
+                  <strong>Account Number:</strong> {company.bank_account_no || "-"}
+                  {"  |  "}
+                  <strong>IFSC Code:</strong> {company.ifsc_code || "-"}
+                  {company.branch_name ? `  |  Branch: ${company.branch_name}` : ""}
                 </div>
               </div>
             ) : null}
 
             {showTerms && (invoice.terms || company.terms) ? (
               <div className="inv-box">
-                <div className="inv-box-title">Terms &amp; Conditions</div>
+                <div className="inv-box-title">Business Terms</div>
                 <div style={{ whiteSpace: "pre-line" }}>{invoice.terms || company.terms}</div>
               </div>
             ) : null}
@@ -387,23 +382,23 @@ export function InvoiceDocument({
             <table className="inv-summary">
               <tbody>
                 <tr>
-                  <td className="lbl">Taxable Amount</td>
+                  <td className="lbl">Total Amount Before Tax</td>
                   <td className="val">₹ {money(invoice.taxable_total)}</td>
                 </tr>
                 {!isInter ? (
                   <>
                     <tr>
-                      <td className="lbl">CGST</td>
+                      <td className="lbl">CGST Amount</td>
                       <td className="val">₹ {money(invoice.cgst_total)}</td>
                     </tr>
                     <tr>
-                      <td className="lbl">SGST / UTGST</td>
+                      <td className="lbl">SGST Amount</td>
                       <td className="val">₹ {money(invoice.sgst_total)}</td>
                     </tr>
                   </>
                 ) : (
                   <tr>
-                    <td className="lbl">IGST</td>
+                    <td className="lbl">IGST Amount</td>
                     <td className="val">₹ {money(invoice.igst_total)}</td>
                   </tr>
                 )}
@@ -414,25 +409,17 @@ export function InvoiceDocument({
                   </tr>
                 ) : null}
                 <tr>
-                  <td className="lbl">Round Off</td>
+                  <td className="lbl">Rounding Off</td>
                   <td className="val">₹ {money(invoice.round_off)}</td>
                 </tr>
                 <tr className="grand">
-                  <td className="lbl">Grand Total</td>
+                  <td className="lbl">Net Amount</td>
                   <td className="val">₹ {money(invoice.grand_total)}</td>
-                </tr>
-                <tr>
-                  <td className="lbl">Amount Received</td>
-                  <td className="val">₹ {money(invoice.amount_received)}</td>
-                </tr>
-                <tr className="balance">
-                  <td className="lbl">Balance Due</td>
-                  <td className="val">₹ {money(invoice.balance_due)}</td>
                 </tr>
               </tbody>
             </table>
 
-            <div className="inv-sign-row" style={{ marginTop: "8mm" }}>
+            <div className="inv-sign-row" style={{ marginTop: "6mm" }}>
               <div className="inv-sign-box">
                 <div className="inv-sign-space" />
                 <div className="inv-sign-line">Receiver&apos;s Signature</div>
@@ -461,21 +448,4 @@ export function InvoiceDocument({
       </div>
     </div>
   );
-}
-
-function taxGroups(items: InvoiceItem[]) {
-  const map = new Map<string, { taxable: string; cgst: string; sgst: string; igst: string }>();
-  for (const item of items) {
-    const key = d(item.gst_rate).toFixed(2);
-    const current = map.get(key) ?? { taxable: "0", cgst: "0", sgst: "0", igst: "0" };
-    map.set(key, {
-      taxable: d(current.taxable).plus(d(item.taxable_amount)).toFixed(2),
-      cgst: d(current.cgst).plus(d(item.cgst_amount)).toFixed(2),
-      sgst: d(current.sgst).plus(d(item.sgst_amount)).toFixed(2),
-      igst: d(current.igst).plus(d(item.igst_amount)).toFixed(2),
-    });
-  }
-  return Array.from(map.entries())
-    .map(([rate, values]) => ({ rate: d(rate).isInteger() ? d(rate).toFixed(0) : rate, ...values }))
-    .sort((a, b) => Number(a.rate) - Number(b.rate));
 }

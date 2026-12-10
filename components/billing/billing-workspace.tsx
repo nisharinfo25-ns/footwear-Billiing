@@ -224,12 +224,14 @@ export function BillingWorkspace({
   const [productQuery, setProductQuery] = useState("");
   const [results, setResults] = useState<ProductSearchRow[]>([]);
   const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeResult, setActiveResult] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const productInputRef = useRef<HTMLInputElement>(null);
   const catalogRef = useRef<ProductSearchRow[]>([]);
   const searchCacheRef = useRef<Map<string, ProductSearchRow[]>>(new Map());
+  const searchReqIdRef = useRef(0);
 
   const [idemKey] = useState(() => draft?.idempotencyKey || safeUuid());
   const [draftId, setDraftId] = useState<string | null>(draft?.id ?? null);
@@ -328,8 +330,10 @@ export function BillingWorkspace({
   useEffect(() => {
     const q = productQuery.trim();
     const key = q.toLowerCase();
+    const reqId = ++searchReqIdRef.current;
+    setSearchError(null);
 
-    // 1. Instant local/cached match
+    // 1. Instant cached match
     const cached = searchCacheRef.current.get(key);
     if (cached) {
       setResults(cached);
@@ -338,8 +342,10 @@ export function BillingWorkspace({
       return;
     }
 
+    // 2. Instant local catalog match (kept visible while remote search verifies)
+    let localMatches: ProductSearchRow[] = [];
     if (q && catalogRef.current.length > 0) {
-      const localMatches = catalogRef.current
+      localMatches = catalogRef.current
         .filter(
           (item) =>
             item.name.toLowerCase().includes(key) ||
@@ -362,7 +368,7 @@ export function BillingWorkspace({
       return;
     }
 
-    // 2. Debounced remote search with AbortController for large catalogs
+    // 3. Debounced remote search with AbortController & sequence guard
     const controller = new AbortController();
     setSearching(true);
     const timer = window.setTimeout(async () => {
@@ -370,17 +376,30 @@ export function BillingWorkspace({
         const res = await fetch(`/api/products/search?q=${encodeURIComponent(q)}`, {
           signal: controller.signal,
         });
-        const data = await res.json().catch(() => ({ items: [] }));
-        const items = Array.isArray(data.items) ? (data.items as ProductSearchRow[]) : [];
+        if (controller.signal.aborted || reqId !== searchReqIdRef.current) return;
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || !Array.isArray(data.items)) {
+          if (localMatches.length === 0) {
+            setSearchError(data?.error ?? "Could not load products. Check your connection.");
+          }
+          return;
+        }
+        const items = data.items as ProductSearchRow[];
         searchCacheRef.current.set(key, items);
-        setResults(items);
-        setActiveResult(0);
+        if (items.length > 0 || localMatches.length === 0) {
+          setResults(items);
+          setActiveResult(0);
+        }
       } catch (err) {
-        if ((err as { name?: string })?.name !== "AbortError") {
-          setResults([]);
+        if ((err as { name?: string })?.name !== "AbortError" && reqId === searchReqIdRef.current) {
+          if (localMatches.length === 0) {
+            setSearchError("Network error while searching products.");
+          }
         }
       } finally {
-        if (!controller.signal.aborted) setSearching(false);
+        if (!controller.signal.aborted && reqId === searchReqIdRef.current) {
+          setSearching(false);
+        }
       }
     }, 140);
 
@@ -870,8 +889,26 @@ export function BillingWorkspace({
               {searchOpen && productQuery.trim() ? (
                 <div className="absolute left-3 right-3 z-30 mt-1 max-h-80 overflow-y-auto rounded-md border border-ink-200 bg-white shadow-xl">
                   {results.length === 0 ? (
-                    <div className="px-3 py-3 text-[12px] text-ink-500">
-                      {searching ? "Searching..." : "No matching active product variant."}
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 text-[12px] text-ink-500">
+                      {searchError ? (
+                        <span className="text-red-600">{searchError}</span>
+                      ) : searching ? (
+                        <span>Searching...</span>
+                      ) : (
+                        <>
+                          <span>No matching active product variant.</span>
+                          <button
+                            type="button"
+                            className="btn-primary btn-xs"
+                            onClick={() => {
+                              setSearchOpen(false);
+                              setNewProductOpen(true);
+                            }}
+                          >
+                            <Plus className="h-3 w-3" /> Add New Product
+                          </button>
+                        </>
+                      )}
                     </div>
                   ) : (
                     results.map((row, index) => (

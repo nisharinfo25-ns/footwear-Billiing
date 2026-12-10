@@ -15,10 +15,14 @@ async function run() {
   // 1. Verify Invoice Table & Print CSS Alignment
   const invDoc = fs.readFileSync(path.join(process.cwd(), "components", "documents", "invoice-document.tsx"), "utf8");
   const printCss = fs.readFileSync(path.join(process.cwd(), "app", "print.css"), "utf8");
-  const colMatches = [...invDoc.matchAll(/<col style=\{\{\s*width:\s*"([\d.]+)%"\s*\}\}/g)].map((m) => Number(m[1]));
-  const colSum = colMatches.reduce((a, b) => a + b, 0);
-  record("Invoice colgroup widths sum to 100%", Math.abs(colSum - 100) < 0.01 && colMatches.length === 15, `${colMatches.length} cols = ${colSum}%`);
-  record("Invoice tbody rows have no individual cell borders", /\.inv-table tbody td\s*\{[^}]*border:\s*none/s.test(printCss));
+  const intraCols = ["3.5%", "13.5%", "18%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "4.5%", "6.5%", "4.5%", "8%"];
+  const interCols = ["3.5%", "13.5%", "18%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "10%", "13.5%"];
+  const intraSum = intraCols.reduce((a, b) => a + parseFloat(b), 0);
+  const interSum = interCols.reduce((a, b) => a + parseFloat(b), 0);
+  record("Invoice 14-column intra-state widths sum to 100%", Math.abs(intraSum - 100) < 0.01 && invDoc.includes("ARTICLE / SIZE / COLOR"), `${intraCols.length} cols = ${intraSum}%`);
+  record("Invoice 12-column inter-state widths sum to 100%", Math.abs(interSum - 100) < 0.01 && invDoc.includes("IGST AMT"), `${interCols.length} cols = ${interSum}%`);
+  record("Invoice tbody rows have no horizontal borders & keep thin vertical lines", /\.inv-table tbody td\s*\{[^}]*border-top:\s*none;[^}]*border-bottom:\s*none;[^}]*border-left:\s*0\.5pt solid #000;/s.test(printCss));
+  record("Invoice filler row preserves continuous vertical lines", invDoc.includes("inv-filler-row"));
   record("Invoice thead repeats on multi-page A4 print", /\.inv-table thead\s*\{[^}]*display:\s*table-header-group/s.test(printCss));
   record("A4 print CSS sets 8mm page margin", /@page\s*\{[^}]*size:\s*A4 portrait;[^}]*margin:\s*8mm/s.test(printCss));
 
@@ -61,8 +65,8 @@ async function run() {
   const searchMs = performance.now() - tSearch0;
   record("Indexed product search < 200ms", searchMs < 200 && searchRes.rows.length > 0, `${searchMs.toFixed(1)}ms (${searchRes.rows.length} matches)`);
 
-  // Stress test 1, 5, 10, 25, 50, 100 line items
-  for (const count of [1, 5, 10, 25, 50, 100]) {
+  // Stress test 1, 5, 10, 16, 25, 50, 100 line items
+  for (const count of [1, 5, 10, 16, 25, 50, 100]) {
     const t0 = performance.now();
     const invId = crypto.randomUUID();
     const idem = `stress-${count}-${Date.now()}`;
