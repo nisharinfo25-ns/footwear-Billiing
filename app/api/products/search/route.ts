@@ -20,18 +20,18 @@ export async function GET(request: NextRequest) {
         .from("product_variants")
         .select(
           `id, product_id, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity,
-           product:products!inner(id, name, article_number, brand, hsn_code, mrp, wholesale_rate, gst_rate, unit, active)`,
+           product:products!inner(id, name, article_number, brand, category, hsn_code, mrp, wholesale_rate, gst_rate, unit, active)`,
         )
         .eq("company_id", auth.session.companyId)
         .eq("active", true)
         .eq("products.active", true)
-        .limit(60);
+        .limit(q ? 60 : 120);
 
       if (q) {
         const clean = q.replace(/[,%()]/g, " ").trim();
         if (clean) {
           req = req.or(
-            `sku.ilike.%${clean}%,size.ilike.%${clean}%,colour.ilike.%${clean}%,products.name.ilike.%${clean}%,products.article_number.ilike.%${clean}%,products.brand.ilike.%${clean}%`,
+            `sku.ilike.%${clean}%,size.ilike.%${clean}%,colour.ilike.%${clean}%,products.name.ilike.%${clean}%,products.article_number.ilike.%${clean}%,products.brand.ilike.%${clean}%,products.category.ilike.%${clean}%`,
           );
         }
       }
@@ -46,6 +46,7 @@ export async function GET(request: NextRequest) {
           name: v.product.name,
           article_number: v.product.article_number,
           brand: v.product.brand,
+          category: v.product.category,
           size: v.size,
           colour: v.colour,
           sku: v.sku,
@@ -57,7 +58,7 @@ export async function GET(request: NextRequest) {
           stock_quantity: String(v.stock_quantity),
         }))
         .sort((a, b) => a.name.localeCompare(b.name) || a.size.localeCompare(b.size, undefined, { numeric: true }))
-        .slice(0, 40);
+        .slice(0, q ? 40 : 120);
 
       return NextResponse.json({ items });
     }

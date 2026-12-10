@@ -179,41 +179,57 @@
   border-collapse: collapse;
   margin-top: 1.4mm;
   table-layout: fixed;
+  border: 0.6pt solid #000;
 }
 
 .inv-table th,
 .inv-table td {
-  border: 0.5pt solid #000;
-  padding: 0.8mm 0.9mm;
-  font-size: 7.1pt;
+  padding: 0.85mm 0.8mm;
+  font-size: 7pt;
+  line-height: 1.25;
   vertical-align: top;
   text-align: left;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 
 .inv-table thead th {
+  border: 0.5pt solid #000;
   background: #ececec;
   font-weight: 700;
-  text-align: center;
-  font-size: 6.9pt;
+  text-align: left;
+  font-size: 6.7pt;
   line-height: 1.2;
-  padding: 1mm 0.6mm;
+  padding: 1mm 0.8mm;
+  white-space: nowrap;
 }
 
+.inv-table tbody td {
+  border: none;
+  padding-top: 0.9mm;
+  padding-bottom: 0.9mm;
+}
+
+.inv-table th.num,
 .inv-table tbody td.num,
 .inv-table tfoot td.num {
   text-align: right;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
+.inv-table th.ctr,
 .inv-table tbody td.ctr,
 .inv-table tfoot td.ctr {
   text-align: center;
+  white-space: nowrap;
 }
 
 .inv-table tfoot td {
+  border: 0.5pt solid #000;
   font-weight: 700;
   background: #f7f7f7;
+  font-variant-numeric: tabular-nums;
 }
 
 .inv-table thead {
@@ -221,6 +237,7 @@
 }
 
 .inv-table tr {
+  break-inside: avoid;
   page-break-inside: avoid;
 }
 
@@ -572,12 +589,12 @@
 @media print {
   @page {
     size: A4 portrait;
-    margin: 0;
+    margin: 8mm;
   }
 
   html,
   body {
-    width: 210mm;
+    width: 194mm;
     background: #fff !important;
   }
 
@@ -609,11 +626,11 @@
 
   .a4-sheet,
   .report-sheet {
-    width: 210mm !important;
+    width: 194mm !important;
     min-height: 0 !important;
     margin: 0 !important;
     box-shadow: none !important;
-    padding: 9mm 9mm 7mm !important;
+    padding: 0 !important;
   }
 
   .report-sheet {

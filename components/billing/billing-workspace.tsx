@@ -227,11 +227,45 @@ export function BillingWorkspace({
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeResult, setActiveResult] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
+  const productInputRef = useRef<HTMLInputElement>(null);
+  const catalogRef = useRef<ProductSearchRow[]>([]);
+  const searchCacheRef = useRef<Map<string, ProductSearchRow[]>>(new Map());
 
   const [idemKey] = useState(() => draft?.idempotencyKey || safeUuid());
   const [draftId, setDraftId] = useState<string | null>(draft?.id ?? null);
   const [newCustomerOpen, setNewCustomerOpen] = useState(false);
   const [newProductOpen, setNewProductOpen] = useState(false);
+  const recoveryKey = `fw_unsaved_invoice_${draft?.id ?? "new"}`;
+
+  // Restore unsaved lines if interrupted by temporary network/browser hiccup
+  useEffect(() => {
+    if (draft) return;
+    try {
+      const raw = window.sessionStorage.getItem(recoveryKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (Array.isArray(saved?.lines) && saved.lines.length > 0 && lines.length === 0) {
+        setLines(saved.lines);
+        if (saved.customer?.name) setCustomer(saved.customer);
+        if (saved.notes) setNotes(saved.notes);
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (lines.length > 0 || customer.name.trim()) {
+        window.sessionStorage.setItem(recoveryKey, JSON.stringify({ lines, customer, notes }));
+      } else {
+        window.sessionStorage.removeItem(recoveryKey);
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+  }, [lines, customer, notes, recoveryKey]);
 
   const supplyType = placeOfSupplyCode === companyStateCode ? "intra" : "inter";
 
@@ -276,26 +310,82 @@ export function BillingWorkspace({
     return () => document.removeEventListener("mousedown", onClick);
   }, []);
 
+  // Preload active product catalog once for instant (<5ms) local search
   useEffect(() => {
-    const query = productQuery.trim();
-    let active = true;
+    const controller = new AbortController();
+    fetch("/api/products/search?q=", { signal: controller.signal })
+      .then((r) => r.json())
+      .then((data) => {
+        if (Array.isArray(data.items)) {
+          catalogRef.current = data.items;
+          searchCacheRef.current.set("", data.items);
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const q = productQuery.trim();
+    const key = q.toLowerCase();
+
+    // 1. Instant local/cached match
+    const cached = searchCacheRef.current.get(key);
+    if (cached) {
+      setResults(cached);
+      setActiveResult(0);
+      setSearching(false);
+      return;
+    }
+
+    if (q && catalogRef.current.length > 0) {
+      const localMatches = catalogRef.current
+        .filter(
+          (item) =>
+            item.name.toLowerCase().includes(key) ||
+            item.article_number.toLowerCase().includes(key) ||
+            (item.sku ?? "").toLowerCase().includes(key) ||
+            (item.brand ?? "").toLowerCase().includes(key) ||
+            (item.category ?? "").toLowerCase().includes(key) ||
+            item.size.toLowerCase().includes(key) ||
+            item.colour.toLowerCase().includes(key),
+        )
+        .slice(0, 40);
+      if (localMatches.length > 0) {
+        setResults(localMatches);
+        setActiveResult(0);
+      }
+    } else if (!q) {
+      setResults(catalogRef.current.slice(0, 40));
+      setActiveResult(0);
+      setSearching(false);
+      return;
+    }
+
+    // 2. Debounced remote search with AbortController for large catalogs
+    const controller = new AbortController();
     setSearching(true);
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch(`/api/products/search?q=${encodeURIComponent(query)}`);
+        const res = await fetch(`/api/products/search?q=${encodeURIComponent(q)}`, {
+          signal: controller.signal,
+        });
         const data = await res.json().catch(() => ({ items: [] }));
-        if (active) {
-          setResults(Array.isArray(data.items) ? data.items : []);
-          setActiveResult(0);
+        const items = Array.isArray(data.items) ? (data.items as ProductSearchRow[]) : [];
+        searchCacheRef.current.set(key, items);
+        setResults(items);
+        setActiveResult(0);
+      } catch (err) {
+        if ((err as { name?: string })?.name !== "AbortError") {
+          setResults([]);
         }
-      } catch {
-        if (active) setResults([]);
       } finally {
-        if (active) setSearching(false);
+        if (!controller.signal.aborted) setSearching(false);
       }
-    }, 180);
+    }, 140);
+
     return () => {
-      active = false;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [productQuery]);
@@ -315,19 +405,21 @@ export function BillingWorkspace({
 
   function addProduct(row: ProductSearchRow) {
     const unit = row.unit || "pairs";
-    const existing = lines.find((line) => line.variantId === row.variant_id);
-    if (existing) {
-      setLines((prev) =>
-        prev.map((line) =>
+    setLines((prev) => {
+      const existing = prev.find((line) => line.variantId === row.variant_id);
+      if (existing) {
+        return prev.map((line) =>
           line.key === existing.key ? { ...line, qty: String(d(line.qty).plus(1).toNumber()) } : line,
-        ),
-      );
-    } else {
-      setLines((prev) => [...prev, lineFromProduct(row, unit)]);
-    }
+        );
+      }
+      return [...prev, lineFromProduct(row, unit)];
+    });
     setProductQuery("");
     setResults([]);
     setSearchOpen(false);
+    window.requestAnimationFrame(() => {
+      productInputRef.current?.focus();
+    });
   }
 
   function updateLine(key: string, patch: Partial<Line>) {
@@ -468,6 +560,11 @@ export function BillingWorkspace({
         return;
       }
       toast(`Invoice ${data.invoiceNumber ?? ""} issued.`);
+      try {
+        window.sessionStorage.removeItem(recoveryKey);
+      } catch {
+        /* ignore */
+      }
       const id = data.id as string;
       router.push(printAfter ? `/invoices/${id}?print=1` : `/invoices/${id}`);
     } catch (err) {
@@ -757,8 +854,9 @@ export function BillingWorkspace({
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gold-700" />
                 <input
+                  ref={productInputRef}
                   className="input h-11 pl-9"
-                  placeholder="Search product name, article, SKU, size or colour — press Enter to add the first match"
+                  placeholder="Search product name, article, SKU, category, size or colour — press Enter to add"
                   value={productQuery}
                   onChange={(event) => {
                     setProductQuery(event.target.value);
@@ -1284,16 +1382,18 @@ export function BillingWorkspace({
       />
       <QuickProductModal
         open={newProductOpen}
+        initialQuery={productQuery}
         onClose={() => setNewProductOpen(false)}
         onCreated={async (article) => {
           setNewProductOpen(false);
           try {
             const res = await fetch(`/api/products/search?q=${encodeURIComponent(article)}`);
             const data = await res.json().catch(() => ({ items: [] }));
-            const row = Array.isArray(data.items)
-              ? (data.items as ProductSearchRow[]).find((item) => item.article_number.toLowerCase() === article.toLowerCase())
-              : null;
+            const items = Array.isArray(data.items) ? (data.items as ProductSearchRow[]) : [];
+            const row = items.find((item) => item.article_number.toLowerCase() === article.toLowerCase()) ?? items[0];
             if (row) {
+              catalogRef.current = [row, ...catalogRef.current.filter((x) => x.variant_id !== row.variant_id)];
+              searchCacheRef.current.clear();
               addProduct(row);
               toast("Product created and added to the invoice.");
             } else {
@@ -1449,16 +1549,19 @@ function NewCustomerModal({
 
 function QuickProductModal({
   open,
+  initialQuery = "",
   onClose,
   onCreated,
 }: {
   open: boolean;
+  initialQuery?: string;
   onClose: () => void;
   onCreated: (article: string) => void;
 }) {
   const [form, setForm] = useState({
     name: "",
     article: "",
+    category: "",
     hsn: "6403",
     mrp: "",
     rate: "",
@@ -1471,9 +1574,22 @@ function QuickProductModal({
 
   useEffect(() => {
     if (open) {
-      setForm({ name: "", article: "", hsn: "6403", mrp: "", rate: "", gst: "5", size: "", colour: "", stock: "0" });
+      const q = initialQuery.trim();
+      const looksLikeArticle = /^[A-Za-z0-9\-_/]{2,16}$/.test(q) && !q.includes(" ");
+      setForm({
+        name: looksLikeArticle ? "" : q,
+        article: looksLikeArticle ? q.toUpperCase() : "",
+        category: "",
+        hsn: "6403",
+        mrp: "",
+        rate: "",
+        gst: "5",
+        size: "",
+        colour: "",
+        stock: "0",
+      });
     }
-  }, [open]);
+  }, [open, initialQuery]);
 
   async function submit() {
     if (!form.name.trim() || !form.article.trim()) {
@@ -1488,6 +1604,7 @@ function QuickProductModal({
         body: JSON.stringify({
           name: form.name,
           articleNumber: form.article,
+          category: form.category,
           hsnCode: form.hsn,
           mrp: Number(form.mrp) || 0,
           wholesaleRate: Number(form.rate) || 0,
@@ -1545,6 +1662,10 @@ function QuickProductModal({
         <div>
           <label className="label">Article number *</label>
           <input className="input" value={form.article} onChange={(e) => setForm({ ...form, article: e.target.value })} />
+        </div>
+        <div>
+          <label className="label">Category</label>
+          <input className="input" placeholder="e.g. Men's Footwear" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
         </div>
         <div>
           <label className="label">HSN code *</label>

@@ -90,6 +90,12 @@ export function AppShell({
     setOpen(false);
   }, [pathname]);
 
+  useEffect(() => {
+    for (const href of ["/dashboard", "/billing", "/invoices", "/products", "/customers", "/eway"]) {
+      router.prefetch(href);
+    }
+  }, [router]);
+
   const allItems = NAV_GROUPS.flatMap((g) => g.items);
   const current = allItems.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
 

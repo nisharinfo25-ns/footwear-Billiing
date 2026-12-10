@@ -57,8 +57,9 @@ export const getSession = cache(async (): Promise<Session | null> => {
 
       let { data: profile, error: profileError } = await supabase
         .from("profiles")
-        .select("id, email, full_name, role, company_id, active")
+        .select("id, email, full_name, role, company_id, active, company:companies!inner(id, name, is_demo, active, company_settings(*))")
         .eq("id", authData.user.id)
+        .eq("companies.active", true)
         .limit(1)
         .maybeSingle();
 
@@ -67,8 +68,9 @@ export const getSession = cache(async (): Promise<Session | null> => {
         if (ensured?.ok) {
           const retry = await supabase
             .from("profiles")
-            .select("id, email, full_name, role, company_id, active")
+            .select("id, email, full_name, role, company_id, active, company:companies!inner(id, name, is_demo, active, company_settings(*))")
             .eq("id", authData.user.id)
+            .eq("companies.active", true)
             .limit(1)
             .maybeSingle();
           profile = retry.data;
@@ -78,24 +80,13 @@ export const getSession = cache(async (): Promise<Session | null> => {
 
       if (profileError || !profile || !profile.active) return null;
 
-      const { data: company, error: companyError } = await supabase
-        .from("companies")
-        .select("id, name, is_demo, active")
-        .eq("id", profile.company_id)
-        .eq("active", true)
-        .limit(1)
-        .maybeSingle();
+      const company = (profile as any).company;
+      if (!company || !company.active) return null;
 
-      if (companyError || !company) return null;
-
-      const { data: settingsRow } = await supabase
-        .from("company_settings")
-        .select("*")
-        .eq("company_id", profile.company_id)
-        .limit(1)
-        .maybeSingle();
-
-      const settings = (settingsRow as CompanySettings | null) ?? fallbackSettings(company.id);
+      const rawSettings = Array.isArray(company.company_settings)
+        ? company.company_settings[0]
+        : company.company_settings;
+      const settings = (rawSettings as CompanySettings | null) ?? fallbackSettings(company.id);
 
       return {
         user: {

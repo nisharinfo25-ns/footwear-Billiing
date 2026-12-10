@@ -131,6 +131,7 @@ export type ProductSearchRow = {
   name: string;
   article_number: string;
   brand: string | null;
+  category?: string | null;
   size: string;
   colour: string;
   sku: string | null;

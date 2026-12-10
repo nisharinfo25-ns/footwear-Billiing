@@ -226,39 +226,39 @@ export function InvoiceDocument({
 
         <table className="inv-table">
           <colgroup>
-            <col style={{ width: "5%" }} />
-            <col style={{ width: "21%" }} />
-            <col style={{ width: "8%" }} />
-            <col style={{ width: "7%" }} />
-            <col style={{ width: "7%" }} />
+            <col style={{ width: "3.5%" }} />
+            <col style={{ width: "22.5%" }} />
             <col style={{ width: "5.5%" }} />
-            <col style={{ width: "5%" }} />
-            <col style={{ width: "7%" }} />
-            <col style={{ width: "5.5%" }} />
-            <col style={{ width: "5.5%" }} />
-            <col style={{ width: "8.5%" }} />
             <col style={{ width: "4.5%" }} />
-            <col style={{ width: "6%" }} />
-            <col style={{ width: "6%" }} />
+            <col style={{ width: "5.5%" }} />
+            <col style={{ width: "5%" }} />
+            <col style={{ width: "4.5%" }} />
             <col style={{ width: "6.5%" }} />
+            <col style={{ width: "5%" }} />
+            <col style={{ width: "8%" }} />
+            <col style={{ width: "5.5%" }} />
+            <col style={{ width: "6%" }} />
+            <col style={{ width: "6%" }} />
+            <col style={{ width: "5%" }} />
+            <col style={{ width: "7%" }} />
           </colgroup>
           <thead>
             <tr>
-              <th>Sl.</th>
+              <th className="ctr">Sl.</th>
               <th>Description of Goods</th>
-              <th>HSN</th>
-              <th>Size</th>
-              <th>Colour</th>
-              <th>Qty</th>
-              <th>Unit</th>
-              <th>Rate</th>
-              <th>Disc%</th>
-              <th>Taxable</th>
-              <th>GST Rate</th>
-              <th>CGST</th>
-              <th>SGST</th>
-              <th>IGST</th>
-              <th>Amount</th>
+              <th className="ctr">HSN</th>
+              <th className="ctr">Size</th>
+              <th className="ctr">Colour</th>
+              <th className="num">Qty</th>
+              <th className="ctr">Unit</th>
+              <th className="num">Rate</th>
+              <th className="num">Disc%</th>
+              <th className="num">Taxable</th>
+              <th className="num">GST%</th>
+              <th className="num">CGST</th>
+              <th className="num">SGST</th>
+              <th className="num">IGST</th>
+              <th className="num">Amount</th>
             </tr>
           </thead>
           <tbody>
@@ -284,7 +284,7 @@ export function InvoiceDocument({
                   <td className="num">{rate(item.rate)}</td>
                   <td className="num">{d(item.discount_percent).toFixed(2)}</td>
                   <td className="num">{money(item.taxable_amount)}</td>
-                  <td className="ctr">{taxRate(item.gst_rate)}</td>
+                  <td className="num">{taxRate(item.gst_rate)}</td>
                   <td className="num">{isInter ? "-" : money(item.cgst_amount)}</td>
                   <td className="num">{isInter ? "-" : money(item.sgst_amount)}</td>
                   <td className="num">{isInter ? money(item.igst_amount) : "-"}</td>
