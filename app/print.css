@@ -1,0 +1,630 @@
+/* ============================================================
+   Printable documents - traditional Indian wholesale invoice
+   and E-Way Bill demo formats. Scoped classes only.
+   ============================================================ */
+
+.print-preview-scroll {
+  overflow-x: auto;
+  padding: 18px 10px 30px;
+}
+
+.a4-sheet {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 9mm 9mm 7mm;
+  margin: 0 auto;
+  background: #ffffff;
+  color: #000000;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 8pt;
+  line-height: 1.28;
+  box-sizing: border-box;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.16);
+  position: relative;
+}
+
+.a4-sheet * {
+  box-sizing: border-box;
+}
+
+/* ---------- invoice header ---------- */
+.inv-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 4mm;
+  border-bottom: 1.2pt solid #000;
+  padding-bottom: 2mm;
+}
+
+.inv-logo {
+  flex: 0 0 auto;
+  width: 20mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inv-logo img {
+  max-width: 20mm;
+  max-height: 17mm;
+  object-fit: contain;
+}
+
+.inv-company {
+  flex: 1;
+  text-align: center;
+  padding-right: 18mm;
+}
+
+.inv-company h1 {
+  margin: 0;
+  font-size: 20pt;
+  line-height: 1.05;
+  letter-spacing: 0.6pt;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.inv-company .inv-address {
+  margin-top: 1mm;
+  font-size: 8pt;
+  line-height: 1.35;
+}
+
+.inv-company .inv-legal {
+  margin-top: 0.8mm;
+  font-size: 7.8pt;
+  font-weight: 700;
+}
+
+.inv-title-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 1.6mm;
+  border: 0.8pt solid #000;
+  padding: 0.9mm 2mm;
+}
+
+.inv-title-bar .inv-title {
+  font-size: 10.5pt;
+  font-weight: 700;
+  letter-spacing: 2.2pt;
+  text-align: center;
+  flex: 1;
+}
+
+.inv-title-bar .inv-copy {
+  font-size: 6.4pt;
+  font-weight: 700;
+  width: 30mm;
+  line-height: 1.25;
+}
+
+.inv-title-bar .inv-copy.right {
+  text-align: right;
+}
+
+/* ---------- meta ---------- */
+.inv-meta {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 1.4mm;
+  table-layout: fixed;
+}
+
+.inv-meta td {
+  border: 0.6pt solid #000;
+  padding: 1mm 1.4mm;
+  font-size: 7.6pt;
+  vertical-align: top;
+}
+
+.inv-meta td.lbl {
+  background: #f0f0f0;
+  font-weight: 700;
+  width: 19%;
+}
+
+.inv-meta td.val {
+  width: 31%;
+}
+
+/* ---------- parties ---------- */
+.inv-parties {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-top: 1.4mm;
+  border: 0.6pt solid #000;
+}
+
+.inv-party {
+  padding: 1.2mm 1.8mm;
+  font-size: 7.6pt;
+  line-height: 1.32;
+  min-height: 24mm;
+}
+
+.inv-party + .inv-party {
+  border-left: 0.6pt solid #000;
+}
+
+.inv-party .party-head {
+  font-size: 7.2pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5pt;
+  border-bottom: 0.5pt solid #000;
+  padding-bottom: 0.6mm;
+  margin-bottom: 1mm;
+}
+
+.inv-party .party-name {
+  font-size: 8.6pt;
+  font-weight: 700;
+}
+
+.inv-party .party-line {
+  margin-top: 0.4mm;
+}
+
+.inv-party .party-gstin {
+  margin-top: 0.8mm;
+  font-weight: 700;
+}
+
+/* ---------- items ---------- */
+.inv-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 1.4mm;
+  table-layout: fixed;
+}
+
+.inv-table th,
+.inv-table td {
+  border: 0.5pt solid #000;
+  padding: 0.8mm 0.9mm;
+  font-size: 7.1pt;
+  vertical-align: top;
+  text-align: left;
+  word-break: break-word;
+}
+
+.inv-table thead th {
+  background: #ececec;
+  font-weight: 700;
+  text-align: center;
+  font-size: 6.9pt;
+  line-height: 1.2;
+  padding: 1mm 0.6mm;
+}
+
+.inv-table tbody td.num,
+.inv-table tfoot td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.inv-table tbody td.ctr,
+.inv-table tfoot td.ctr {
+  text-align: center;
+}
+
+.inv-table tfoot td {
+  font-weight: 700;
+  background: #f7f7f7;
+}
+
+.inv-table thead {
+  display: table-header-group;
+}
+
+.inv-table tr {
+  page-break-inside: avoid;
+}
+
+.inv-empty-row td {
+  height: 34mm;
+  text-align: center;
+  color: #777;
+}
+
+/* ---------- lower section ---------- */
+.inv-lower {
+  display: grid;
+  grid-template-columns: 1fr 74mm;
+  gap: 2mm;
+  margin-top: 1.6mm;
+  break-inside: avoid;
+}
+
+.inv-lower-left {
+  display: flex;
+  flex-direction: column;
+  gap: 1.4mm;
+}
+
+.inv-box {
+  border: 0.6pt solid #000;
+  padding: 1.3mm 1.8mm;
+  font-size: 7.2pt;
+  line-height: 1.35;
+}
+
+.inv-box-title {
+  font-size: 6.8pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4pt;
+  margin-bottom: 0.7mm;
+}
+
+.inv-words {
+  font-weight: 700;
+  font-size: 7.5pt;
+}
+
+.inv-summary {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.inv-summary td {
+  border: 0.5pt solid #000;
+  padding: 1mm 1.6mm;
+  font-size: 7.5pt;
+}
+
+.inv-summary td.lbl {
+  text-align: right;
+  width: 62%;
+}
+
+.inv-summary td.val {
+  text-align: right;
+  width: 38%;
+  white-space: nowrap;
+}
+
+.inv-summary tr.grand td {
+  background: #e8e8e8;
+  font-weight: 700;
+  font-size: 9pt;
+}
+
+.inv-summary tr.balance td {
+  background: #f4f4f4;
+  font-weight: 700;
+}
+
+.inv-taxbreak {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 1mm;
+  table-layout: fixed;
+}
+
+.inv-taxbreak th,
+.inv-taxbreak td {
+  border: 0.5pt solid #000;
+  padding: 0.7mm 1mm;
+  font-size: 6.6pt;
+  text-align: right;
+}
+
+.inv-taxbreak th {
+  background: #f0f0f0;
+  text-align: center;
+  font-weight: 700;
+}
+
+.inv-sign-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10mm;
+  margin-top: 4mm;
+  break-inside: avoid;
+}
+
+.inv-sign-box {
+  width: 55mm;
+  text-align: center;
+  font-size: 7.2pt;
+}
+
+.inv-sign-space {
+  height: 13mm;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.inv-sign-space img {
+  max-height: 12mm;
+  max-width: 45mm;
+  object-fit: contain;
+}
+
+.inv-sign-line {
+  border-top: 0.6pt solid #000;
+  padding-top: 1mm;
+  font-weight: 700;
+}
+
+.inv-sign-caption {
+  margin-top: 0.5mm;
+  font-size: 6.6pt;
+}
+
+.inv-footer {
+  margin-top: 2.5mm;
+  border-top: 0.6pt solid #000;
+  padding-top: 1.2mm;
+  text-align: center;
+  font-size: 6.4pt;
+  line-height: 1.4;
+  color: #111;
+}
+
+.inv-transport-line {
+  font-size: 6.9pt;
+}
+
+/* ---------- e-way bill ---------- */
+.eway-sheet {
+  font-size: 8pt;
+}
+
+.eway-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  border-bottom: 1.2pt solid #000;
+  padding-bottom: 2mm;
+}
+
+.eway-header h1 {
+  margin: 0;
+  font-size: 15pt;
+  letter-spacing: 0.8pt;
+  text-transform: uppercase;
+}
+
+.eway-header .sub {
+  margin-top: 1mm;
+  font-size: 8pt;
+  font-weight: 700;
+}
+
+.eway-demo-flag {
+  border: 1pt solid #a00000;
+  color: #a00000;
+  padding: 1mm 2mm;
+  font-size: 7pt;
+  font-weight: 700;
+  text-align: center;
+  max-width: 52mm;
+  line-height: 1.35;
+}
+
+.eway-watermark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.eway-watermark span {
+  color: rgba(160, 0, 0, 0.085);
+  font-size: 32pt;
+  font-weight: 800;
+  letter-spacing: 2pt;
+  transform: rotate(-32deg);
+  text-align: center;
+  line-height: 1.35;
+  border: 3pt solid rgba(160, 0, 0, 0.08);
+  padding: 5mm 12mm;
+  white-space: nowrap;
+}
+
+.eway-content {
+  position: relative;
+  z-index: 1;
+}
+
+.eway-meta {
+  display: grid;
+  grid-template-columns: 1fr 36mm;
+  gap: 3mm;
+  margin-top: 2mm;
+}
+
+.eway-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 1.5mm;
+  table-layout: fixed;
+}
+
+.eway-table th,
+.eway-table td {
+  border: 0.5pt solid #000;
+  padding: 1mm 1.5mm;
+  font-size: 7.4pt;
+  vertical-align: top;
+  text-align: left;
+}
+
+.eway-table th {
+  background: #ececec;
+  font-weight: 700;
+  font-size: 7.2pt;
+  text-transform: uppercase;
+  letter-spacing: 0.2pt;
+}
+
+.eway-table td.lbl {
+  width: 30%;
+  background: #f6f6f6;
+  font-weight: 700;
+}
+
+.eway-qr {
+  border: 0.6pt solid #000;
+  padding: 1.5mm;
+  text-align: center;
+}
+
+.eway-qr img {
+  width: 30mm;
+  height: 30mm;
+  display: block;
+  margin: 0 auto;
+}
+
+.eway-qr div {
+  font-size: 6pt;
+  margin-top: 0.8mm;
+}
+
+.eway-section-title {
+  margin-top: 3mm;
+  background: #e6e6e6;
+  border: 0.6pt solid #000;
+  padding: 1mm 2mm;
+  font-size: 8pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6pt;
+}
+
+.eway-note {
+  margin-top: 2mm;
+  border: 0.8pt dashed #a00000;
+  color: #700000;
+  padding: 1.5mm 2mm;
+  font-size: 6.8pt;
+  line-height: 1.4;
+}
+
+.eway-sign {
+  margin-top: 8mm;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  font-size: 7pt;
+}
+
+/* report print sheet */
+.report-sheet {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 12mm;
+  margin: 0 auto;
+  background: #fff;
+  color: #000;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 8.5pt;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.16);
+}
+
+.report-sheet h1 {
+  font-size: 16pt;
+  text-align: center;
+  margin: 0 0 1mm;
+}
+
+.report-sheet .report-sub {
+  text-align: center;
+  font-size: 8pt;
+  margin-bottom: 3mm;
+}
+
+.report-sheet table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.report-sheet th,
+.report-sheet td {
+  border: 0.5pt solid #333;
+  padding: 1.2mm 1.5mm;
+  font-size: 7.5pt;
+  text-align: left;
+}
+
+.report-sheet th {
+  background: #ececec;
+}
+
+.report-sheet td.num,
+.report-sheet th.num {
+  text-align: right;
+}
+
+/* ---------- print ---------- */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  html,
+  body {
+    width: 210mm;
+    background: #fff !important;
+  }
+
+  .app-sidebar,
+  .app-topbar,
+  .no-print,
+  .print-hide {
+    display: none !important;
+  }
+
+  .app-content {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+    min-height: 0 !important;
+  }
+
+  .app-main-wrap {
+    padding-left: 0 !important;
+    margin: 0 !important;
+    min-height: 0 !important;
+  }
+
+  .print-preview-scroll {
+    overflow: visible !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  .a4-sheet,
+  .report-sheet {
+    width: 210mm !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    padding: 9mm 9mm 7mm !important;
+  }
+
+  .report-sheet {
+    padding: 12mm !important;
+  }
+
+  .eway-watermark span {
+    color: rgba(160, 0, 0, 0.09) !important;
+  }
+
+  a[href]::after {
+    content: none !important;
+  }
+}

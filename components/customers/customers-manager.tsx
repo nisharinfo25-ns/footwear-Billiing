@@ -1,0 +1,272 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { Pencil, Plus, Power, Search, UserPlus, Users } from "lucide-react";
+import { Modal } from "@/components/ui/modal";
+import { Badge, EmptyState, Spinner } from "@/components/ui";
+import { toast } from "@/components/ui/toast";
+import { INDIAN_STATES } from "@/lib/constants";
+import { inr, num } from "@/lib/money";
+
+export type CustomerRow = {
+  id: string;
+  name: string;
+  gstin: string | null;
+  phone: string | null;
+  email: string | null;
+  billing_address: string | null;
+  shipping_address: string | null;
+  state: string | null;
+  state_code: string | null;
+  pin_code: string | null;
+  opening_balance: string | number;
+  credit_limit: string | number | null;
+  notes: string | null;
+  active: boolean;
+  outstanding: string | number;
+  invoice_count: number;
+};
+
+type CustomerForm = {
+  id: string | null;
+  name: string;
+  gstin: string;
+  phone: string;
+  email: string;
+  billingAddress: string;
+  shippingAddress: string;
+  state: string;
+  stateCode: string;
+  pinCode: string;
+  openingBalance: string;
+  creditLimit: string;
+  notes: string;
+  active: boolean;
+};
+
+function toForm(row: CustomerRow | null): CustomerForm {
+  return {
+    id: row?.id ?? null,
+    name: row?.name ?? "",
+    gstin: row?.gstin ?? "",
+    phone: row?.phone ?? "",
+    email: row?.email ?? "",
+    billingAddress: row?.billing_address ?? "",
+    shippingAddress: row?.shipping_address ?? "",
+    state: row?.state ?? "Tamil Nadu",
+    stateCode: row?.state_code ?? "33",
+    pinCode: row?.pin_code ?? "",
+    openingBalance: String(row?.opening_balance ?? 0),
+    creditLimit: row?.credit_limit === null || row?.credit_limit === undefined ? "" : String(row.credit_limit),
+    notes: row?.notes ?? "",
+    active: row?.active ?? true,
+  };
+}
+
+export function CustomersManager({ customers }: { customers: CustomerRow[] }) {
+  const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("active");
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState<CustomerForm>(() => toForm(null));
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return customers.filter((row) => {
+      if (status === "active" && !row.active) return false;
+      if (status === "inactive" && row.active) return false;
+      if (status === "due" && num(row.outstanding) <= 0) return false;
+      if (!q) return true;
+      return (
+        row.name.toLowerCase().includes(q) ||
+        (row.phone ?? "").toLowerCase().includes(q) ||
+        (row.gstin ?? "").toLowerCase().includes(q) ||
+        (row.email ?? "").toLowerCase().includes(q) ||
+        (row.billing_address ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [customers, query, status]);
+
+  const totals = useMemo(() => {
+    const outstanding = customers.reduce((sum, row) => sum + num(row.outstanding), 0);
+    const credit = customers.reduce((sum, row) => sum + num(row.credit_limit), 0);
+    return { outstanding, credit, withDue: customers.filter((row) => num(row.outstanding) > 0).length };
+  }, [customers]);
+
+  function openNew() {
+    setForm(toForm(null));
+    setOpen(true);
+  }
+
+  async function save() {
+    if (!form.name.trim()) {
+      toast("Customer name is required.", "error");
+      return;
+    }
+    setBusy("save");
+    try {
+      const res = await fetch("/api/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: form.id,
+          name: form.name,
+          gstin: form.gstin,
+          phone: form.phone,
+          email: form.email,
+          billingAddress: form.billingAddress,
+          shippingAddress: form.shippingAddress,
+          state: form.state,
+          stateCode: form.stateCode,
+          pinCode: form.pinCode,
+          openingBalance: Number(form.openingBalance) || 0,
+          creditLimit: form.creditLimit === "" ? null : Number(form.creditLimit),
+          notes: form.notes,
+          active: form.active,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not save the customer.");
+      toast(form.id ? "Customer updated." : "Customer created.");
+      setOpen(false);
+      router.refresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not save the customer.", "error");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function toggle(row: CustomerRow) {
+    setBusy(row.id);
+    try {
+      const res = await fetch(`/api/customers/${row.id}/active`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: !row.active }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not update the customer.");
+      toast(row.active ? "Customer deactivated." : "Customer activated.");
+      router.refresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not update the customer.", "error");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="page-wrap">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="page-title">Customers</h1>
+          <p className="page-subtitle">Wholesale buyers, GSTINs, credit limits and outstanding balances.</p>
+        </div>
+        <div className="flex gap-2">
+          <Link href="/billing" className="btn-outline btn-sm"><UserPlus className="h-3.5 w-3.5" /> Bill a customer</Link>
+          <button className="btn-primary btn-sm" onClick={openNew}><Plus className="h-3.5 w-3.5" /> New Customer</button>
+        </div>
+      </div>
+
+      <div className="mb-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="stat-card"><div className="stat-label">Customers</div><div className="stat-value">{customers.length}</div><div className="mt-1 text-[11px] text-ink-400">{customers.filter((row) => row.active).length} active</div></div>
+        <div className="stat-card"><div className="stat-label">With Outstanding</div><div className="stat-value text-red-700">{totals.withDue}</div><div className="mt-1 text-[11px] text-ink-400">Balance due on issued invoices</div></div>
+        <div className="stat-card"><div className="stat-label">Total Receivable</div><div className="stat-value">{inr(totals.outstanding, 0)}</div><div className="mt-1 text-[11px] text-ink-400">Across all customers</div></div>
+        <div className="stat-card"><div className="stat-label">Credit Limits</div><div className="stat-value">{inr(totals.credit, 0)}</div><div className="mt-1 text-[11px] text-ink-400">Sum of configured limits</div></div>
+      </div>
+
+      <div className="card mb-3 p-3">
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-4">
+          <div className="relative md:col-span-3">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
+            <input className="input pl-8" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, phone, GSTIN, email or address" />
+          </div>
+          <select className="select" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+            <option value="due">With outstanding</option>
+            <option value="all">All customers</option>
+          </select>
+        </div>
+      </div>
+
+      <section className="card">
+        {filtered.length === 0 ? (
+          <EmptyState icon={<Users className="h-5 w-5" />} title="No customers found" description="Add a wholesale customer to start billing with GST details and credit tracking." action={<button className="btn-primary btn-sm" onClick={openNew}><Plus className="h-3.5 w-3.5" /> New Customer</button>} />
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Customer</th>
+                  <th>Contact</th>
+                  <th>State</th>
+                  <th className="text-center">Invoices</th>
+                  <th className="text-right">Outstanding</th>
+                  <th className="text-right">Credit limit</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((row) => (
+                  <tr key={row.id}>
+                    <td className="max-w-[260px]">
+                      <div className="font-semibold text-ink-900">{row.name}</div>
+                      <div className="truncate text-[10.5px] text-ink-400">{row.gstin || "Unregistered"}{row.billing_address ? ` · ${row.billing_address}` : ""}</div>
+                    </td>
+                    <td className="text-[12px]">
+                      <div>{row.phone || "-"}</div>
+                      <div className="truncate text-[10.5px] text-ink-400">{row.email || ""}</div>
+                    </td>
+                    <td className="whitespace-nowrap">{row.state || "-"}{row.state_code ? ` (${row.state_code})` : ""}</td>
+                    <td className="text-center">{row.invoice_count}</td>
+                    <td className={`text-right font-semibold ${num(row.outstanding) > 0 ? "text-red-700" : "text-emerald-700"}`}>{inr(row.outstanding)}</td>
+                    <td className="text-right">{row.credit_limit === null ? "-" : inr(row.credit_limit, 0)}</td>
+                    <td><Badge tone={row.active ? "success" : "neutral"}>{row.active ? "Active" : "Inactive"}</Badge></td>
+                    <td>
+                      <div className="flex justify-end gap-1">
+                        <button className="btn-ghost btn-xs" onClick={() => { setForm(toForm(row)); setOpen(true); }} title="Edit"><Pencil className="h-3.5 w-3.5" /></button>
+                        <button className="btn-ghost btn-xs" onClick={() => toggle(row)} disabled={busy === row.id} title={row.active ? "Deactivate" : "Activate"}>
+                          {busy === row.id ? <Spinner /> : <Power className={`h-3.5 w-3.5 ${row.active ? "text-red-500" : "text-emerald-600"}`} />}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={form.id ? "Edit customer" : "New customer"}
+        subtitle="GSTIN is optional for unregistered buyers; state drives CGST/SGST vs IGST."
+        size="lg"
+        footer={<><button className="btn-outline btn-sm" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary btn-sm" onClick={save} disabled={busy === "save"}>{busy === "save" ? <Spinner /> : null} Save customer</button></>}
+      >
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="sm:col-span-2"><label className="label">Customer / firm name *</label><input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+          <div><label className="label">GSTIN</label><input className="input uppercase" maxLength={15} value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })} placeholder="Unregistered if blank" /></div>
+          <div><label className="label">Phone</label><input className="input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></div>
+          <div><label className="label">Email</label><input className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
+          <div><label className="label">State</label><select className="select" value={form.stateCode} onChange={(e) => { const state = INDIAN_STATES.find((s) => s.code === e.target.value); setForm({ ...form, stateCode: e.target.value, state: state?.name ?? "" }); }}>{INDIAN_STATES.map((state) => <option key={state.code} value={state.code}>{state.name} ({state.code})</option>)}</select></div>
+          <div className="sm:col-span-2"><label className="label">Billing address</label><textarea className="textarea min-h-[64px]" rows={2} value={form.billingAddress} onChange={(e) => setForm({ ...form, billingAddress: e.target.value })} /></div>
+          <div className="sm:col-span-2"><label className="label">Shipping address</label><textarea className="textarea min-h-[64px]" rows={2} value={form.shippingAddress} onChange={(e) => setForm({ ...form, shippingAddress: e.target.value })} placeholder="Defaults to billing address if blank" /></div>
+          <div><label className="label">PIN code</label><input className="input" maxLength={6} value={form.pinCode} onChange={(e) => setForm({ ...form, pinCode: e.target.value.replace(/\D/g, "") })} /></div>
+          <div><label className="label">Opening balance</label><input type="number" step="0.01" className="input" value={form.openingBalance} onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} /></div>
+          <div><label className="label">Credit limit</label><input type="number" min="0" step="0.01" className="input" value={form.creditLimit} onChange={(e) => setForm({ ...form, creditLimit: e.target.value })} placeholder="Optional" /></div>
+          <div className="sm:col-span-2 lg:col-span-3"><label className="label">Notes</label><textarea className="textarea" rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
+          <label className="flex items-center gap-2 text-[13px] font-medium text-ink-700"><input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Active customer</label>
+        </div>
+      </Modal>
+    </div>
+  );
+}

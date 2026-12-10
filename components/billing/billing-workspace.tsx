@@ -1,0 +1,1568 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  FilePlus2,
+  PackagePlus,
+  Plus,
+  Printer,
+  ReceiptText,
+  Save,
+  Search,
+  Trash2,
+  Truck,
+  UserPlus,
+  X,
+} from "lucide-react";
+import { Modal } from "@/components/ui/modal";
+import { Spinner } from "@/components/ui";
+import { toast } from "@/components/ui/toast";
+import { INDIAN_STATES, PAYMENT_METHODS, TRANSPORT_MODES } from "@/lib/constants";
+import { todayIST } from "@/lib/dates";
+import { calculateInvoiceTotals, calculateLine, d, inr, numberToIndianWords, plainINR } from "@/lib/money";
+import type { ProductSearchRow } from "@/lib/types";
+
+type CustomerOption = {
+  id: string;
+  name: string;
+  gstin: string | null;
+  phone: string | null;
+  email: string | null;
+  billing_address: string | null;
+  shipping_address: string | null;
+  state: string | null;
+  state_code: string | null;
+  pin_code: string | null;
+};
+
+type TransporterOption = {
+  id: string;
+  name: string;
+  transporter_id: string | null;
+  gstin: string | null;
+  phone: string | null;
+  vehicles: string[];
+};
+
+type Line = {
+  key: string;
+  productId: string | null;
+  variantId: string | null;
+  name: string;
+  article: string;
+  hsn: string;
+  size: string;
+  colour: string;
+  mrp: string;
+  qty: string;
+  unit: string;
+  rate: string;
+  discount: string;
+  gst: string;
+  stock: number | null;
+};
+
+type CustomerForm = {
+  id: string | null;
+  name: string;
+  gstin: string;
+  phone: string;
+  email: string;
+  billingAddress: string;
+  shippingAddress: string;
+  state: string;
+  stateCode: string;
+  pin: string;
+};
+
+type TransportForm = {
+  transporterId: string;
+  transporterName: string;
+  transporterGstin: string;
+  transporterCode: string;
+  transportMode: string;
+  vehicleNumber: string;
+  vehicleType: string;
+  distanceKm: string;
+  lrNumber: string;
+  transportDocumentNo: string;
+  transportDocumentDate: string;
+  dispatchLocation: string;
+  deliveryLocation: string;
+  originPinCode: string;
+  destinationPinCode: string;
+};
+
+export type BillingInitialDraft = {
+  id: string;
+  idempotencyKey: string | null;
+  invoiceDate: string;
+  customer: CustomerForm;
+  placeOfSupplyCode: string;
+  paymentType: string;
+  amountReceived: string;
+  additionalCharges: string;
+  additionalChargesLabel: string;
+  notes: string;
+  ewayPlan: string;
+  transport: TransportForm;
+  lines: Line[];
+};
+
+const emptyCustomer = (stateName = "Tamil Nadu", stateCode = "33"): CustomerForm => ({
+  id: null,
+  name: "",
+  gstin: "",
+  phone: "",
+  email: "",
+  billingAddress: "",
+  shippingAddress: "",
+  state: stateName,
+  stateCode,
+  pin: "",
+});
+
+const emptyTransport: TransportForm = {
+  transporterId: "",
+  transporterName: "",
+  transporterGstin: "",
+  transporterCode: "",
+  transportMode: "Road",
+  vehicleNumber: "",
+  vehicleType: "",
+  distanceKm: "",
+  lrNumber: "",
+  transportDocumentNo: "",
+  transportDocumentDate: "",
+  dispatchLocation: "",
+  deliveryLocation: "",
+  originPinCode: "",
+  destinationPinCode: "",
+};
+
+function lineFromProduct(row: ProductSearchRow, unit: string): Line {
+  return {
+    key: `${row.variant_id}-${Date.now()}`,
+    productId: row.product_id,
+    variantId: row.variant_id,
+    name: row.name,
+    article: row.article_number,
+    hsn: row.hsn_code,
+    size: row.size,
+    colour: row.colour,
+    mrp: String(row.mrp ?? 0),
+    qty: "1",
+    unit: unit || row.unit || "pairs",
+    rate: String(row.wholesale_rate ?? 0),
+    discount: "0",
+    gst: String(row.gst_rate ?? 0),
+    stock: Number(row.stock_quantity ?? 0),
+  };
+}
+
+export function BillingWorkspace({
+  companyName,
+  companyStateCode,
+  companyStateName,
+  companyCity,
+  companyPin,
+  units,
+  customers,
+  transporters,
+  nextNumber,
+  draft,
+}: {
+  companyName: string;
+  companyStateCode: string;
+  companyStateName: string;
+  companyCity: string | null;
+  companyPin: string | null;
+  units: { box?: string; carton?: string };
+  customers: CustomerOption[];
+  transporters: TransporterOption[];
+  nextNumber: { formatted: string; financialYear: string };
+  draft: BillingInitialDraft | null;
+}) {
+  const router = useRouter();
+  const unitOptions = Array.from(new Set(["pairs", units.box || "box", units.carton || "carton"]));
+
+  const [invoiceDate, setInvoiceDate] = useState(draft?.invoiceDate ?? todayIST());
+  const [customer, setCustomer] = useState<CustomerForm>(
+    draft?.customer ?? emptyCustomer(companyStateName, companyStateCode),
+  );
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [customerOpen, setCustomerOpen] = useState(false);
+  const customerBoxRef = useRef<HTMLDivElement>(null);
+
+  const [placeOfSupplyCode, setPlaceOfSupplyCode] = useState(
+    draft?.placeOfSupplyCode || companyStateCode,
+  );
+  const [lines, setLines] = useState<Line[]>(draft?.lines ?? []);
+  const [paymentType, setPaymentType] = useState(draft?.paymentType ?? "cash");
+  const [amountReceived, setAmountReceived] = useState(draft?.amountReceived ?? "0");
+  const [receivedTouched, setReceivedTouched] = useState(Boolean(draft));
+  const [additionalCharges, setAdditionalCharges] = useState(draft?.additionalCharges ?? "0");
+  const [additionalChargesLabel, setAdditionalChargesLabel] = useState(
+    draft?.additionalChargesLabel ?? "Freight / Other Charges",
+  );
+  const [notes, setNotes] = useState(draft?.notes ?? "");
+  const [ewayPlan, setEwayPlan] = useState(draft?.ewayPlan ?? "not_required");
+  const [transport, setTransport] = useState<TransportForm>(draft?.transport ?? emptyTransport);
+  const [transportOpen, setTransportOpen] = useState(false);
+
+  const [productQuery, setProductQuery] = useState("");
+  const [results, setResults] = useState<ProductSearchRow[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [activeResult, setActiveResult] = useState(0);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const [idemKey] = useState(() => draft?.idempotencyKey || safeUuid());
+  const [draftId, setDraftId] = useState<string | null>(draft?.id ?? null);
+  const [newCustomerOpen, setNewCustomerOpen] = useState(false);
+  const [newProductOpen, setNewProductOpen] = useState(false);
+
+  const supplyType = placeOfSupplyCode === companyStateCode ? "intra" : "inter";
+
+  const calculations = useMemo(
+    () =>
+      lines.map((line) => {
+        const calc = calculateLine({
+          quantity: line.qty,
+          rate: line.rate,
+          discountPercent: line.discount,
+          gstRate: line.gst,
+          supplyType,
+          unitFactor: line.unit === (units.box || "box") ? 12 : line.unit === (units.carton || "carton") ? 120 : 1,
+        });
+        return { line, calc };
+      }),
+    [lines, supplyType, units.box, units.carton],
+  );
+
+  const totals = useMemo(
+    () =>
+      calculateInvoiceTotals({
+        items: calculations.map((entry) => entry.calc),
+        additionalCharges: additionalCharges || 0,
+      }),
+    [calculations, additionalCharges],
+  );
+
+  useEffect(() => {
+    if (!receivedTouched) {
+      setAmountReceived(paymentType === "credit" ? "0" : totals.grandTotal);
+    }
+  }, [totals.grandTotal, paymentType, receivedTouched]);
+
+  useEffect(() => {
+    function onClick(event: MouseEvent) {
+      if (customerBoxRef.current && !customerBoxRef.current.contains(event.target as Node)) {
+        setCustomerOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
+  }, []);
+
+  useEffect(() => {
+    const query = productQuery.trim();
+    let active = true;
+    setSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/products/search?q=${encodeURIComponent(query)}`);
+        const data = await res.json().catch(() => ({ items: [] }));
+        if (active) {
+          setResults(Array.isArray(data.items) ? data.items : []);
+          setActiveResult(0);
+        }
+      } catch {
+        if (active) setResults([]);
+      } finally {
+        if (active) setSearching(false);
+      }
+    }, 180);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [productQuery]);
+
+  const filteredCustomers = useMemo(() => {
+    const q = customerQuery.trim().toLowerCase();
+    if (!q) return customers.slice(0, 20);
+    return customers
+      .filter(
+        (item) =>
+          item.name.toLowerCase().includes(q) ||
+          (item.phone ?? "").toLowerCase().includes(q) ||
+          (item.gstin ?? "").toLowerCase().includes(q),
+      )
+      .slice(0, 20);
+  }, [customers, customerQuery]);
+
+  function addProduct(row: ProductSearchRow) {
+    const unit = row.unit || "pairs";
+    const existing = lines.find((line) => line.variantId === row.variant_id);
+    if (existing) {
+      setLines((prev) =>
+        prev.map((line) =>
+          line.key === existing.key ? { ...line, qty: String(d(line.qty).plus(1).toNumber()) } : line,
+        ),
+      );
+    } else {
+      setLines((prev) => [...prev, lineFromProduct(row, unit)]);
+    }
+    setProductQuery("");
+    setResults([]);
+    setSearchOpen(false);
+  }
+
+  function updateLine(key: string, patch: Partial<Line>) {
+    setLines((prev) => prev.map((line) => (line.key === key ? { ...line, ...patch } : line)));
+  }
+
+  function removeLine(key: string) {
+    setLines((prev) => prev.filter((line) => line.key !== key));
+  }
+
+  function selectCustomer(item: CustomerOption) {
+    setCustomer({
+      id: item.id,
+      name: item.name,
+      gstin: item.gstin ?? "",
+      phone: item.phone ?? "",
+      email: item.email ?? "",
+      billingAddress: item.billing_address ?? "",
+      shippingAddress: item.shipping_address ?? item.billing_address ?? "",
+      state: item.state ?? "",
+      stateCode: item.state_code ?? "",
+      pin: item.pin_code ?? "",
+    });
+    if (item.state_code) setPlaceOfSupplyCode(item.state_code);
+    setCustomerQuery("");
+    setCustomerOpen(false);
+  }
+
+  function selectTransporter(item: TransporterOption) {
+    setTransport((prev) => ({
+      ...prev,
+      transporterId: item.id,
+      transporterName: item.name,
+      transporterGstin: item.gstin ?? "",
+      transporterCode: item.transporter_id ?? "",
+      vehicleNumber: prev.vehicleNumber || item.vehicles?.[0] || "",
+    }));
+    toast(`Transporter ${item.name} selected.`);
+  }
+
+  function buildPayload(status: "draft" | "issued") {
+    return {
+      id: draftId,
+      status,
+      idempotencyKey: idemKey,
+      invoiceDate,
+      customer: {
+        id: customer.id,
+        name: customer.name,
+        gstin: customer.gstin,
+        phone: customer.phone,
+        email: customer.email,
+        billingAddress: customer.billingAddress,
+        shippingAddress: customer.shippingAddress || customer.billingAddress,
+        billingState: customer.state,
+        billingStateCode: customer.stateCode,
+        billingPin: customer.pin,
+        shippingState: customer.state,
+        shippingStateCode: customer.stateCode,
+        shippingPin: customer.pin,
+      },
+      placeOfSupply:
+        INDIAN_STATES.find((state) => state.code === placeOfSupplyCode)?.name || companyStateName,
+      placeOfSupplyCode,
+      paymentType,
+      amountReceived: Number(amountReceived) || 0,
+      additionalCharges: Number(additionalCharges) || 0,
+      additionalChargesLabel,
+      notes,
+      ewayPlan,
+      transport: {
+        transporterId: transport.transporterId || null,
+        transporterName: transport.transporterName,
+        transporterGstin: transport.transporterGstin,
+        transporterCode: transport.transporterCode,
+        transportMode: transport.transportMode,
+        vehicleNumber: transport.vehicleNumber,
+        vehicleType: transport.vehicleType,
+        distanceKm: Number(transport.distanceKm) || 0,
+        lrNumber: transport.lrNumber,
+        transportDocumentNo: transport.transportDocumentNo,
+        transportDocumentDate: transport.transportDocumentDate,
+        dispatchLocation: transport.dispatchLocation || companyCity || "",
+        deliveryLocation: transport.deliveryLocation || customer.shippingAddress,
+        originPinCode: transport.originPinCode || companyPin || "",
+        destinationPinCode: transport.destinationPinCode || customer.pin,
+      },
+      items: lines.map((line) => ({
+        productId: line.productId,
+        variantId: line.variantId,
+        description: line.name,
+        hsnCode: line.hsn,
+        articleNumber: line.article,
+        size: line.size,
+        colour: line.colour,
+        mrp: Number(line.mrp) || 0,
+        quantity: Number(line.qty) || 0,
+        unit: line.unit,
+        rate: Number(line.rate) || 0,
+        discountPercent: Number(line.discount) || 0,
+        gstRate: Number(line.gst) || 0,
+      })),
+    };
+  }
+
+  async function save(status: "draft" | "issued", printAfter = false) {
+    if (!customer.name.trim()) {
+      toast("Enter or select a customer name.", "error");
+      return;
+    }
+    if (!lines.length) {
+      toast("Add at least one product to the invoice.", "error");
+      return;
+    }
+    if (lines.some((line) => !(Number(line.qty) > 0))) {
+      toast("Every line must have a quantity greater than zero.", "error");
+      return;
+    }
+    if (status === "issued" && ewayPlan === "now" && !transport.transporterName.trim()) {
+      toast("Enter transport details to mark the demo E-Way Bill as ready.", "error");
+      setTransportOpen(true);
+      return;
+    }
+    setBusy(status);
+    try {
+      const res = await fetch("/api/invoices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildPayload(status)),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not save the invoice.");
+      if (status === "draft") {
+        toast(data.duplicate ? "Draft already saved." : "Draft saved.");
+        setDraftId(data.id);
+        router.replace(`/billing?draft=${data.id}`);
+        router.refresh();
+        return;
+      }
+      toast(`Invoice ${data.invoiceNumber ?? ""} issued.`);
+      const id = data.id as string;
+      router.push(printAfter ? `/invoices/${id}?print=1` : `/invoices/${id}`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not save the invoice.", "error");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function onProductKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setSearchOpen(true);
+      setActiveResult((prev) => Math.min(prev + 1, Math.max(results.length - 1, 0)));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveResult((prev) => Math.max(prev - 1, 0));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const row = results[activeResult];
+      if (row) addProduct(row);
+    } else if (event.key === "Escape") {
+      setSearchOpen(false);
+    }
+  }
+
+  const received = d(amountReceived);
+  const balance = d(totals.grandTotal).minus(received);
+
+  return (
+    <div className="page-wrap">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="page-title">New Billing</h1>
+            {draftId ? <span className="badge border-amber-300 bg-amber-50 text-amber-800">Draft</span> : null}
+          </div>
+          <p className="page-subtitle">
+            {companyName} · GST invoice with automatic CGST/SGST or IGST calculation
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/invoices" className="btn-outline btn-sm">
+            <ReceiptText className="h-3.5 w-3.5" /> History
+          </Link>
+          <button
+            type="button"
+            className="btn-outline btn-sm"
+            onClick={() => save("draft")}
+            disabled={busy !== null}
+          >
+            {busy === "draft" ? <Spinner /> : <Save className="h-3.5 w-3.5" />} Save Draft
+          </button>
+          <button
+            type="button"
+            className="btn-dark btn-sm"
+            onClick={() => save("issued", true)}
+            disabled={busy !== null}
+          >
+            {busy === "issued" ? <Spinner /> : <Printer className="h-3.5 w-3.5" />} Save &amp; Print
+          </button>
+          <button
+            type="button"
+            className="btn-primary btn-sm"
+            onClick={() => save("issued")}
+            disabled={busy !== null}
+          >
+            {busy === "issued" ? <Spinner /> : <CheckCircle2 className="h-3.5 w-3.5" />} Issue Invoice
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="space-y-4">
+          <section className="card">
+            <div className="card-header">
+              <div className="flex items-center gap-2">
+                <UserPlus className="h-4 w-4 text-gold-700" />
+                <h2 className="card-title">Customer &amp; invoice details</h2>
+              </div>
+              <button type="button" className="btn-outline btn-xs" onClick={() => setNewCustomerOpen(true)}>
+                <Plus className="h-3 w-3" /> New customer
+              </button>
+            </div>
+            <div className="card-body">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="md:col-span-2" ref={customerBoxRef}>
+                  <label className="label">Find customer</label>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
+                    <input
+                      className="input pl-8"
+                      placeholder="Search by name, phone or GSTIN, or type a new name"
+                      value={customerQuery || customer.name}
+                      onChange={(event) => {
+                        setCustomerQuery(event.target.value);
+                        setCustomer((prev) => ({
+                          ...prev,
+                          id: null,
+                          name: event.target.value,
+                        }));
+                        setCustomerOpen(true);
+                      }}
+                      onFocus={() => {
+                        setCustomerOpen(true);
+                        if (!customerQuery) setCustomerQuery(customer.name);
+                      }}
+                    />
+                    {customerOpen ? (
+                      <div className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-md border border-ink-200 bg-white shadow-xl">
+                        {filteredCustomers.length === 0 ? (
+                          <div className="px-3 py-3 text-[12px] text-ink-500">
+                            No matching customer.
+                            <button
+                              type="button"
+                              className="ml-2 font-semibold text-gold-700 hover:underline"
+                              onClick={() => {
+                                setNewCustomerOpen(true);
+                                setCustomerOpen(false);
+                              }}
+                            >
+                              Create new
+                            </button>
+                          </div>
+                        ) : (
+                          filteredCustomers.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              className="flex w-full items-start justify-between gap-3 border-b border-ink-100 px-3 py-2 text-left last:border-b-0 hover:bg-gold-50/60"
+                              onClick={() => selectCustomer(item)}
+                            >
+                              <span className="min-w-0">
+                                <span className="block truncate text-[12.5px] font-semibold text-ink-800">
+                                  {item.name}
+                                </span>
+                                <span className="block truncate text-[10.5px] text-ink-400">
+                                  {[item.phone, item.gstin || "Unregistered", item.state].filter(Boolean).join(" · ")}
+                                </span>
+                              </span>
+                              <ArrowRight className="mt-1 h-3.5 w-3.5 shrink-0 text-ink-300" />
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+                <div>
+                  <label className="label">Invoice date *</label>
+                  <input
+                    type="date"
+                    className="input"
+                    value={invoiceDate}
+                    onChange={(event) => setInvoiceDate(event.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="label">Customer name *</label>
+                  <input
+                    className="input"
+                    value={customer.name}
+                    onChange={(event) => setCustomer({ ...customer, name: event.target.value })}
+                    placeholder="Customer / firm name"
+                  />
+                </div>
+                <div>
+                  <label className="label">Phone</label>
+                  <input
+                    className="input"
+                    value={customer.phone}
+                    onChange={(event) => setCustomer({ ...customer, phone: event.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="label">GSTIN</label>
+                  <input
+                    className="input uppercase"
+                    maxLength={15}
+                    value={customer.gstin}
+                    onChange={(event) => setCustomer({ ...customer, gstin: event.target.value.toUpperCase() })}
+                    placeholder="Unregistered if blank"
+                  />
+                </div>
+                <div>
+                  <label className="label">State</label>
+                  <select
+                    className="select"
+                    value={customer.stateCode || ""}
+                    onChange={(event) => {
+                      const state = INDIAN_STATES.find((s) => s.code === event.target.value);
+                      setCustomer({
+                        ...customer,
+                        stateCode: event.target.value,
+                        state: state?.name ?? "",
+                      });
+                    }}
+                  >
+                    <option value="">Select state</option>
+                    {INDIAN_STATES.map((state) => (
+                      <option key={state.code} value={state.code}>
+                        {state.name} ({state.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="label">Place of supply *</label>
+                  <select
+                    className="select"
+                    value={placeOfSupplyCode}
+                    onChange={(event) => setPlaceOfSupplyCode(event.target.value)}
+                  >
+                    {INDIAN_STATES.map((state) => (
+                      <option key={state.code} value={state.code}>
+                        {state.name} ({state.code})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="mt-1 text-[10.5px] text-ink-400">
+                    {supplyType === "intra"
+                      ? "Intra-state supply: CGST + SGST will be applied."
+                      : "Inter-state supply: IGST will be applied."}
+                  </div>
+                </div>
+                <div>
+                  <label className="label">Billing address</label>
+                  <textarea
+                    className="textarea min-h-[60px]"
+                    rows={2}
+                    value={customer.billingAddress}
+                    onChange={(event) => setCustomer({ ...customer, billingAddress: event.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="label">Shipping address</label>
+                  <textarea
+                    className="textarea min-h-[60px]"
+                    rows={2}
+                    value={customer.shippingAddress}
+                    onChange={(event) => setCustomer({ ...customer, shippingAddress: event.target.value })}
+                    placeholder="Defaults to billing address"
+                  />
+                </div>
+                <div>
+                  <label className="label">PIN code</label>
+                  <input
+                    className="input"
+                    maxLength={6}
+                    value={customer.pin}
+                    onChange={(event) =>
+                      setCustomer({ ...customer, pin: event.target.value.replace(/\D/g, "") })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-header">
+              <div className="flex items-center gap-2">
+                <PackagePlus className="h-4 w-4 text-gold-700" />
+                <h2 className="card-title">Items</h2>
+                <span className="badge border-ink-200 bg-ink-50 text-ink-600">{lines.length} line{lines.length === 1 ? "" : "s"}</span>
+              </div>
+              <button type="button" className="btn-outline btn-xs" onClick={() => setNewProductOpen(true)}>
+                <Plus className="h-3 w-3" /> Quick add product
+              </button>
+            </div>
+
+            <div className="relative border-b border-ink-100 p-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gold-700" />
+                <input
+                  className="input h-11 pl-9"
+                  placeholder="Search product name, article, SKU, size or colour — press Enter to add the first match"
+                  value={productQuery}
+                  onChange={(event) => {
+                    setProductQuery(event.target.value);
+                    setSearchOpen(true);
+                  }}
+                  onFocus={() => setSearchOpen(true)}
+                  onKeyDown={onProductKeyDown}
+                />
+                {searching ? <Spinner className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-400" /> : null}
+              </div>
+              {searchOpen && productQuery.trim() ? (
+                <div className="absolute left-3 right-3 z-30 mt-1 max-h-80 overflow-y-auto rounded-md border border-ink-200 bg-white shadow-xl">
+                  {results.length === 0 ? (
+                    <div className="px-3 py-3 text-[12px] text-ink-500">
+                      {searching ? "Searching..." : "No matching active product variant."}
+                    </div>
+                  ) : (
+                    results.map((row, index) => (
+                      <button
+                        key={row.variant_id}
+                        type="button"
+                        className={`flex w-full items-center justify-between gap-3 border-b border-ink-100 px-3 py-2 text-left last:border-b-0 ${
+                          index === activeResult ? "bg-gold-50" : "hover:bg-ink-50"
+                        }`}
+                        onMouseEnter={() => setActiveResult(index)}
+                        onClick={() => addProduct(row)}
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-[12.5px] font-semibold text-ink-800">
+                            {row.name} <span className="font-normal text-ink-400">· {row.article_number}</span>
+                          </span>
+                          <span className="block truncate text-[10.5px] text-ink-400">
+                            HSN {row.hsn_code} · Size {row.size || "-"} · {row.colour || "-"} · GST {Number(row.gst_rate)}%
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-3 text-right">
+                          <span className="text-[12px] font-semibold text-ink-800">₹{plainINR(row.wholesale_rate)}</span>
+                          <span
+                            className={`text-[10.5px] font-semibold ${
+                              Number(row.stock_quantity) <= 0 ? "text-red-600" : "text-emerald-700"
+                            }`}
+                          >
+                            {Number(row.stock_quantity).toFixed(0)} in stock
+                          </span>
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              ) : null}
+            </div>
+
+            {lines.length === 0 ? (
+              <div className="px-6 py-12 text-center">
+                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-gold-50 text-gold-700">
+                  <PackagePlus className="h-5 w-5" />
+                </div>
+                <p className="mt-2 text-[13px] font-semibold text-ink-700">No items added yet</p>
+                <p className="mt-0.5 text-[11.5px] text-ink-400">
+                  Search above and press Enter, or click a variant to add it to this invoice.
+                </p>
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table className="w-full min-w-[940px] border-collapse text-left text-[12px]">
+                  <thead>
+                    <tr className="bg-ink-50/70 text-[10px] uppercase tracking-wide text-ink-500">
+                      <th className="border-b border-ink-200 px-2 py-2">#</th>
+                      <th className="border-b border-ink-200 px-2 py-2">Item</th>
+                      <th className="border-b border-ink-200 px-1 py-2">HSN</th>
+                      <th className="border-b border-ink-200 px-1 py-2">Qty</th>
+                      <th className="border-b border-ink-200 px-1 py-2">Unit</th>
+                      <th className="border-b border-ink-200 px-1 py-2">Rate</th>
+                      <th className="border-b border-ink-200 px-1 py-2">Disc %</th>
+                      <th className="border-b border-ink-200 px-1 py-2">GST %</th>
+                      <th className="border-b border-ink-200 px-2 py-2 text-right">Amount</th>
+                      <th className="border-b border-ink-200 px-1 py-2" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {calculations.map(({ line, calc }, index) => {
+                      const overStock = line.stock !== null && Number(line.qty) > line.stock;
+                      return (
+                        <tr key={line.key} className="align-top">
+                          <td className="border-b border-ink-100 px-2 py-2 text-ink-400">{index + 1}</td>
+                          <td className="border-b border-ink-100 px-2 py-2">
+                            <div className="max-w-[240px] truncate font-semibold text-ink-800">{line.name}</div>
+                            <div className="text-[10px] text-ink-400">
+                              {line.article} · {line.size || "-"} / {line.colour || "-"}
+                            </div>
+                            {overStock ? (
+                              <div className="mt-0.5 flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+                                <AlertTriangle className="h-3 w-3" /> Only {line.stock} in stock
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="border-b border-ink-100 px-1 py-2">
+                            <input
+                              className="input h-8 w-[64px] px-1.5 text-[11px]"
+                              value={line.hsn}
+                              onChange={(event) => updateLine(line.key, { hsn: event.target.value })}
+                            />
+                          </td>
+                          <td className="border-b border-ink-100 px-1 py-2">
+                            <input
+                              type="number"
+                              min="0.001"
+                              step="0.001"
+                              className="input h-8 w-[68px] px-1.5 text-[11px]"
+                              value={line.qty}
+                              onChange={(event) => updateLine(line.key, { qty: event.target.value })}
+                            />
+                          </td>
+                          <td className="border-b border-ink-100 px-1 py-2">
+                            <select
+                              className="select h-8 w-[74px] px-1.5 text-[11px]"
+                              value={line.unit}
+                              onChange={(event) => updateLine(line.key, { unit: event.target.value })}
+                            >
+                              {unitOptions.map((unit) => (
+                                <option key={unit} value={unit}>
+                                  {unit}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="border-b border-ink-100 px-1 py-2">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              className="input h-8 w-[78px] px-1.5 text-[11px]"
+                              value={line.rate}
+                              onChange={(event) => updateLine(line.key, { rate: event.target.value })}
+                            />
+                          </td>
+                          <td className="border-b border-ink-100 px-1 py-2">
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.01"
+                              className="input h-8 w-[62px] px-1.5 text-[11px]"
+                              value={line.discount}
+                              onChange={(event) => updateLine(line.key, { discount: event.target.value })}
+                            />
+                          </td>
+                          <td className="border-b border-ink-100 px-1 py-2">
+                            <input
+                              type="number"
+                              min="0"
+                              max="50"
+                              step="0.01"
+                              className="input h-8 w-[62px] px-1.5 text-[11px]"
+                              value={line.gst}
+                              onChange={(event) => updateLine(line.key, { gst: event.target.value })}
+                            />
+                          </td>
+                          <td className="border-b border-ink-100 px-2 py-2 text-right">
+                            <div className="font-semibold text-ink-800">₹{plainINR(calc.lineTotal)}</div>
+                            <div className="text-[9.5px] text-ink-400">
+                              Tax ₹{plainINR(calc.gstAmount)}
+                            </div>
+                          </td>
+                          <td className="border-b border-ink-100 px-1 py-2 text-center">
+                            <button
+                              type="button"
+                              className="rounded p-1.5 text-ink-400 hover:bg-red-50 hover:text-red-600"
+                              onClick={() => removeLine(line.key)}
+                              aria-label="Remove item"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="card">
+            <div className="card-header">
+              <div className="flex items-center gap-2">
+                <Truck className="h-4 w-4 text-gold-700" />
+                <h2 className="card-title">Transport &amp; notes</h2>
+                <span className="badge border-amber-200 bg-amber-50 text-amber-800">E-Way: demo only</span>
+              </div>
+              <button type="button" className="btn-ghost btn-xs" onClick={() => setTransportOpen((v) => !v)}>
+                {transportOpen ? "Hide" : "Show"} transport details
+              </button>
+            </div>
+            <div className="card-body space-y-3">
+              {transportOpen ? (
+                <>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                      <label className="label">Saved transporter</label>
+                      <select
+                        className="select"
+                        value={transport.transporterId}
+                        onChange={(event) => {
+                          const item = transporters.find((t) => t.id === event.target.value);
+                          if (item) selectTransporter(item);
+                          else setTransport({ ...transport, transporterId: "" });
+                        }}
+                      >
+                        <option value="">Select or type below</option>
+                        {transporters.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="label">Transporter name</label>
+                      <input
+                        className="input"
+                        value={transport.transporterName}
+                        onChange={(event) => setTransport({ ...transport, transporterName: event.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">Transporter GSTIN</label>
+                      <input
+                        className="input uppercase"
+                        maxLength={15}
+                        value={transport.transporterGstin}
+                        onChange={(event) => setTransport({ ...transport, transporterGstin: event.target.value.toUpperCase() })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">Transport mode</label>
+                      <select
+                        className="select"
+                        value={transport.transportMode}
+                        onChange={(event) => setTransport({ ...transport, transportMode: event.target.value })}
+                      >
+                        {TRANSPORT_MODES.map((mode) => (
+                          <option key={mode} value={mode}>
+                            {mode}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="label">Vehicle number</label>
+                      <input
+                        className="input uppercase"
+                        value={transport.vehicleNumber}
+                        onChange={(event) => setTransport({ ...transport, vehicleNumber: event.target.value.toUpperCase() })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">Vehicle type</label>
+                      <input
+                        className="input"
+                        value={transport.vehicleType}
+                        onChange={(event) => setTransport({ ...transport, vehicleType: event.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">Distance (km)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        className="input"
+                        value={transport.distanceKm}
+                        onChange={(event) => setTransport({ ...transport, distanceKm: event.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">LR number</label>
+                      <input
+                        className="input"
+                        value={transport.lrNumber}
+                        onChange={(event) => setTransport({ ...transport, lrNumber: event.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">Dispatch location</label>
+                      <input
+                        className="input"
+                        value={transport.dispatchLocation}
+                        onChange={(event) => setTransport({ ...transport, dispatchLocation: event.target.value })}
+                        placeholder={companyCity ?? ""}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">Delivery location</label>
+                      <input
+                        className="input"
+                        value={transport.deliveryLocation}
+                        onChange={(event) => setTransport({ ...transport, deliveryLocation: event.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">Origin PIN</label>
+                      <input
+                        className="input"
+                        maxLength={6}
+                        value={transport.originPinCode}
+                        onChange={(event) =>
+                          setTransport({ ...transport, originPinCode: event.target.value.replace(/\D/g, "") })
+                        }
+                        placeholder={companyPin ?? ""}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">Destination PIN</label>
+                      <input
+                        className="input"
+                        maxLength={6}
+                        value={transport.destinationPinCode}
+                        onChange={(event) =>
+                          setTransport({ ...transport, destinationPinCode: event.target.value.replace(/\D/g, "") })
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="label">E-Way plan</label>
+                    <select className="select max-w-md" value={ewayPlan} onChange={(event) => setEwayPlan(event.target.value)}>
+                      <option value="not_required">E-Way Bill not required</option>
+                      <option value="later">Transport details pending — generate later</option>
+                      <option value="now">Transport ready — generate demo E-Way Bill after issue</option>
+                    </select>
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-wrap items-center gap-3 text-[12px] text-ink-500">
+                  <span>
+                    {transport.transporterName
+                      ? `Transporter: ${transport.transporterName}${transport.vehicleNumber ? ` · ${transport.vehicleNumber}` : ""}`
+                      : "No transport details entered."}
+                  </span>
+                  <span className="badge border-ink-200 bg-ink-50 text-ink-500">Optional</span>
+                </div>
+              )}
+              <div>
+                <label className="label">Invoice notes</label>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  value={notes}
+                  onChange={(event) => setNotes(event.target.value)}
+                  placeholder="Optional note printed on the invoice"
+                />
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <aside className="space-y-3 xl:sticky xl:top-[82px] xl:self-start">
+          <section className="card">
+            <div className="card-header">
+              <h2 className="card-title">Invoice summary</h2>
+              <span className="rounded bg-ink-950 px-2 py-1 text-[10.5px] font-bold text-gold-300">
+                {draftId ? "Draft" : nextNumber.formatted}
+              </span>
+            </div>
+            <div className="card-body space-y-3">
+              <div className="space-y-1.5 text-[12.5px]">
+                <Row label="Subtotal" value={inr(totals.subtotal)} />
+                <Row label="Discount" value={inr(totals.discountTotal)} />
+                <Row label="Taxable value" value={inr(totals.taxableTotal)} />
+                {supplyType === "intra" ? (
+                  <>
+                    <Row label="CGST" value={inr(totals.cgstTotal)} />
+                    <Row label="SGST" value={inr(totals.sgstTotal)} />
+                  </>
+                ) : (
+                  <Row label="IGST" value={inr(totals.igstTotal)} />
+                )}
+                <Row label="Round off" value={inr(totals.roundOff)} />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="label">Additional charges</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="input h-9"
+                    value={additionalCharges}
+                    onChange={(event) => setAdditionalCharges(event.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="label">Charge label</label>
+                  <input
+                    className="input h-9"
+                    value={additionalChargesLabel}
+                    onChange={(event) => setAdditionalChargesLabel(event.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-md border border-gold-300 bg-gold-50 px-3 py-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-gold-800">Grand total</span>
+                  <span className="text-[24px] font-bold leading-none text-ink-950">{inr(totals.grandTotal)}</span>
+                </div>
+                <div className="mt-1 text-[10.5px] leading-snug text-gold-800">
+                  {numberToIndianWords(totals.grandTotal)}
+                </div>
+              </div>
+
+              <div>
+                <label className="label">Payment type</label>
+                <select
+                  className="select h-9"
+                  value={paymentType}
+                  onChange={(event) => setPaymentType(event.target.value)}
+                >
+                  {PAYMENT_METHODS.map((method) => (
+                    <option key={method.value} value={method.value}>
+                      {method.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="label">Amount received</label>
+                  <button
+                    type="button"
+                    className="mb-1 text-[10px] font-semibold text-gold-700 hover:underline"
+                    onClick={() => {
+                      setAmountReceived(totals.grandTotal);
+                      setReceivedTouched(true);
+                    }}
+                  >
+                    Full amount
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="input h-9"
+                  value={amountReceived}
+                  onChange={(event) => {
+                    setAmountReceived(event.target.value);
+                    setReceivedTouched(true);
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between rounded-md border border-ink-200 bg-ink-50 px-3 py-2 text-[12px]">
+                <span className="font-semibold text-ink-600">Balance due</span>
+                <span className={`font-bold ${balance.greaterThan(0) ? "text-red-700" : "text-emerald-700"}`}>
+                  {inr(balance.greaterThan(0) ? balance : 0)}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                className="btn-primary h-10 w-full"
+                onClick={() => save("issued")}
+                disabled={busy !== null}
+              >
+                {busy === "issued" ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />}
+                Issue invoice &amp; allocate number
+              </button>
+              <button
+                type="button"
+                className="btn-outline w-full"
+                onClick={() => save("draft")}
+                disabled={busy !== null}
+              >
+                {busy === "draft" ? <Spinner /> : <Save className="h-4 w-4" />} Save as draft
+              </button>
+              <p className="text-center text-[10px] leading-relaxed text-ink-400">
+                Invoice numbers are allocated only when issued. Stock is deducted at issue and restored
+                if the invoice is cancelled.
+              </p>
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-header">
+              <h2 className="card-title">Quick reference</h2>
+            </div>
+            <div className="card-body space-y-2 text-[11.5px] text-ink-500">
+              <div className="flex items-center justify-between">
+                <span>GST treatment</span>
+                <span className="font-semibold text-ink-800">
+                  {supplyType === "intra" ? "CGST + SGST" : "IGST"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Invoice series</span>
+                <span className="font-semibold text-ink-800">{nextNumber.formatted}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Financial year</span>
+                <span className="font-semibold text-ink-800">{nextNumber.financialYear}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>E-Way mode</span>
+                <span className="badge border-amber-200 bg-amber-50 text-amber-800">Demo only</span>
+              </div>
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      <NewCustomerModal
+        open={newCustomerOpen}
+        onClose={() => setNewCustomerOpen(false)}
+        defaults={{ state: companyStateName, stateCode: companyStateCode }}
+        onCreated={(created) => {
+          setCustomer(created.form);
+          if (created.stateCode) setPlaceOfSupplyCode(created.stateCode);
+          setCustomerQuery("");
+          setCustomerOpen(false);
+          setNewCustomerOpen(false);
+        }}
+      />
+      <QuickProductModal
+        open={newProductOpen}
+        onClose={() => setNewProductOpen(false)}
+        onCreated={async (article) => {
+          setNewProductOpen(false);
+          try {
+            const res = await fetch(`/api/products/search?q=${encodeURIComponent(article)}`);
+            const data = await res.json().catch(() => ({ items: [] }));
+            const row = Array.isArray(data.items)
+              ? (data.items as ProductSearchRow[]).find((item) => item.article_number.toLowerCase() === article.toLowerCase())
+              : null;
+            if (row) {
+              addProduct(row);
+              toast("Product created and added to the invoice.");
+            } else {
+              toast("Product created. Search for it to add a variant.");
+            }
+          } catch {
+            toast("Product created. Search for it to add a variant.", "info");
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-ink-500">{label}</span>
+      <span className="font-semibold text-ink-800">{value}</span>
+    </div>
+  );
+}
+
+function NewCustomerModal({
+  open,
+  onClose,
+  defaults,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  defaults: { state: string; stateCode: string };
+  onCreated: (created: { form: CustomerForm; stateCode: string }) => void;
+}) {
+  const [form, setForm] = useState({ name: "", gstin: "", phone: "", email: "", address: "", pin: "" });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) setForm({ name: "", gstin: "", phone: "", email: "", address: "", pin: "" });
+  }, [open]);
+
+  async function submit() {
+    if (!form.name.trim()) {
+      toast("Enter the customer name.", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch("/api/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: form.name,
+          gstin: form.gstin,
+          phone: form.phone,
+          email: form.email,
+          billingAddress: form.address,
+          shippingAddress: form.address,
+          state: defaults.state,
+          stateCode: defaults.stateCode,
+          pinCode: form.pin,
+          openingBalance: 0,
+          active: true,
+          addresses: [],
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not create the customer.");
+      toast("Customer created.");
+      onCreated({
+        form: {
+          id: data.id,
+          name: form.name,
+          gstin: form.gstin,
+          phone: form.phone,
+          email: form.email,
+          billingAddress: form.address,
+          shippingAddress: form.address,
+          state: defaults.state,
+          stateCode: defaults.stateCode,
+          pin: form.pin,
+        },
+        stateCode: defaults.stateCode,
+      });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not create the customer.", "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Quick add customer"
+      subtitle="Creates a customer master record without leaving billing."
+      size="md"
+      footer={
+        <>
+          <button type="button" className="btn-outline btn-sm" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn-primary btn-sm" onClick={submit} disabled={saving}>
+            {saving ? <Spinner /> : <UserPlus className="h-3.5 w-3.5" />} Create customer
+          </button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <label className="label">Customer / firm name *</label>
+          <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        </div>
+        <div>
+          <label className="label">Phone</label>
+          <input className="input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+        </div>
+        <div>
+          <label className="label">GSTIN</label>
+          <input
+            className="input uppercase"
+            maxLength={15}
+            value={form.gstin}
+            onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })}
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="label">Email</label>
+          <input className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="label">Address</label>
+          <textarea className="textarea" rows={2} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+        </div>
+        <div>
+          <label className="label">State</label>
+          <input className="input" value={defaults.state} readOnly />
+        </div>
+        <div>
+          <label className="label">PIN code</label>
+          <input
+            className="input"
+            maxLength={6}
+            value={form.pin}
+            onChange={(e) => setForm({ ...form, pin: e.target.value.replace(/\D/g, "") })}
+          />
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function QuickProductModal({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: (article: string) => void;
+}) {
+  const [form, setForm] = useState({
+    name: "",
+    article: "",
+    hsn: "6403",
+    mrp: "",
+    rate: "",
+    gst: "5",
+    size: "",
+    colour: "",
+    stock: "0",
+  });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setForm({ name: "", article: "", hsn: "6403", mrp: "", rate: "", gst: "5", size: "", colour: "", stock: "0" });
+    }
+  }, [open]);
+
+  async function submit() {
+    if (!form.name.trim() || !form.article.trim()) {
+      toast("Product name and article number are required.", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch("/api/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: form.name,
+          articleNumber: form.article,
+          hsnCode: form.hsn,
+          mrp: Number(form.mrp) || 0,
+          wholesaleRate: Number(form.rate) || 0,
+          gstRate: Number(form.gst) || 0,
+          unit: "pairs",
+          active: true,
+          variants: [
+            {
+              size: form.size,
+              colour: form.colour,
+              sku: form.size ? `${form.article}-${form.size}` : form.article,
+              mrp: null,
+              wholesaleRate: null,
+              gstRate: null,
+              openingStock: Number(form.stock) || 0,
+              active: true,
+            },
+          ],
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not create the product.");
+      toast("Product created.");
+      onCreated(form.article);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not create the product.", "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Quick add product"
+      subtitle="Creates one sellable size/colour variant and adds it to billing."
+      size="md"
+      footer={
+        <>
+          <button type="button" className="btn-outline btn-sm" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn-primary btn-sm" onClick={submit} disabled={saving}>
+            {saving ? <Spinner /> : <PackagePlus className="h-3.5 w-3.5" />} Create &amp; add
+          </button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <label className="label">Product name *</label>
+          <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        </div>
+        <div>
+          <label className="label">Article number *</label>
+          <input className="input" value={form.article} onChange={(e) => setForm({ ...form, article: e.target.value })} />
+        </div>
+        <div>
+          <label className="label">HSN code *</label>
+          <input className="input" value={form.hsn} onChange={(e) => setForm({ ...form, hsn: e.target.value })} />
+        </div>
+        <div>
+          <label className="label">MRP</label>
+          <input type="number" min="0" className="input" value={form.mrp} onChange={(e) => setForm({ ...form, mrp: e.target.value })} />
+        </div>
+        <div>
+          <label className="label">Wholesale rate</label>
+          <input type="number" min="0" className="input" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} />
+        </div>
+        <div>
+          <label className="label">GST rate %</label>
+          <input type="number" min="0" max="50" className="input" value={form.gst} onChange={(e) => setForm({ ...form, gst: e.target.value })} />
+        </div>
+        <div>
+          <label className="label">Opening stock</label>
+          <input type="number" min="0" className="input" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
+        </div>
+        <div>
+          <label className="label">Size</label>
+          <input className="input" value={form.size} onChange={(e) => setForm({ ...form, size: e.target.value })} placeholder="e.g. 8" />
+        </div>
+        <div>
+          <label className="label">Colour</label>
+          <input className="input" value={form.colour} onChange={(e) => setForm({ ...form, colour: e.target.value })} placeholder="e.g. Black" />
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function safeUuid() {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `bill-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+}

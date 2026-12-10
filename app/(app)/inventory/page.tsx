@@ -1,0 +1,118 @@
+import { getSession } from "@/lib/auth/session";
+import { query } from "@/lib/db";
+import {
+  InventoryManager,
+  type InventoryVariant,
+  type MovementRow,
+} from "@/components/inventory/inventory-manager";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Inventory" };
+
+type VariantDb = InventoryVariant;
+
+type MovementDb = MovementRow;
+
+export default async function InventoryPage() {
+  const session = await getSession();
+  if (!session) return null;
+  const companyId = session.companyId;
+
+  let variants: VariantDb[] = [];
+  let movements: MovementDb[] = [];
+
+  if (isSupabaseConfigured()) {
+    const supabase = await createSupabaseServerClient();
+    const [varRes, movRes] = await Promise.all([
+      supabase
+        .from("product_variants")
+        .select(
+          "id, product_id, size, colour, sku, wholesale_rate, stock_quantity, low_stock_level, active, product:products!inner(name, article_number, unit, wholesale_rate)",
+        )
+        .eq("company_id", companyId)
+        .limit(5000),
+      supabase
+        .from("stock_movements")
+        .select(
+          "id, movement_type, quantity, balance_after, notes, reference_type, created_at, creator:profiles!stock_movements_created_by_fkey(full_name), variant:product_variants!inner(size, colour, product:products!inner(article_number, name))",
+        )
+        .eq("company_id", companyId)
+        .order("created_at", { ascending: false })
+        .limit(150),
+    ]);
+
+    variants = (varRes.data ?? [])
+      .map((v: any) => ({
+        id: v.id,
+        product_id: v.product_id,
+        name: v.product.name,
+        article_number: v.product.article_number,
+        size: v.size,
+        colour: v.colour,
+        sku: v.sku,
+        unit: v.product.unit,
+        wholesale_rate: String(v.wholesale_rate ?? v.product.wholesale_rate),
+        stock_quantity: String(v.stock_quantity),
+        low_stock_level: v.low_stock_level === null ? null : String(v.low_stock_level),
+        active: v.active,
+      }))
+      .sort(
+        (a: any, b: any) =>
+          a.name.localeCompare(b.name) ||
+          a.article_number.localeCompare(b.article_number) ||
+          a.size.localeCompare(b.size, undefined, { numeric: true }),
+      );
+
+    movements = (movRes.data ?? []).map((m: any) => ({
+      id: m.id,
+      movement_type: m.movement_type,
+      quantity: String(m.quantity),
+      balance_after: m.balance_after === null ? null : String(m.balance_after),
+      notes: m.notes,
+      reference_type: m.reference_type,
+      created_at: m.created_at,
+      created_by_name: m.creator?.full_name ?? null,
+      article_number: m.variant?.product?.article_number ?? "",
+      name: m.variant?.product?.name ?? "",
+      size: m.variant?.size ?? "",
+      colour: m.variant?.colour ?? "",
+    }));
+  } else {
+    [variants, movements] = await Promise.all([
+      query<VariantDb>(
+        `select v.id, v.product_id, p.name, p.article_number, v.size, v.colour, v.sku,
+                p.unit, v.wholesale_rate, v.stock_quantity, v.low_stock_level, v.active
+           from product_variants v
+           join products p on p.id = v.product_id
+          where v.company_id = $1
+          order by p.name asc, p.article_number asc,
+                   (v.size ~ '^[0-9]+$') desc, v.size asc, v.colour asc`,
+        [companyId],
+      ),
+      query<MovementDb>(
+        `select m.id, m.movement_type, m.quantity, m.balance_after, m.notes, m.reference_type,
+                m.created_at, pr.full_name as created_by_name,
+                p.article_number, p.name, v.size, v.colour
+           from stock_movements m
+           join product_variants v on v.id = m.variant_id
+           join products p on p.id = v.product_id
+           left join profiles pr on pr.id = m.created_by
+          where m.company_id = $1
+          order by m.created_at desc
+          limit 150`,
+        [companyId],
+      ),
+    ]);
+  }
+
+  return (
+    <InventoryManager
+      variants={variants}
+      movements={movements}
+      isAdmin={session.user.role === "admin"}
+      defaultThreshold={Number(session.settings.low_stock_threshold ?? 6) || 6}
+    />
+  );
+}
