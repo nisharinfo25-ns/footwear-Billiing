@@ -168,6 +168,12 @@ export default async function BillingPage({
 
   const companyStateName =
     INDIAN_STATES.find((state) => state.code === session.settings.state_code)?.name ?? "Tamil Nadu";
+  const companyConfigured = Boolean(
+    session.companyName &&
+      session.companyName !== "Not configured" &&
+      session.settings.gstin &&
+      session.settings.gstin.trim().length > 0,
+  );
 
   return (
     <BillingWorkspace
@@ -176,6 +182,9 @@ export default async function BillingPage({
       companyStateName={companyStateName}
       companyCity={session.settings.city}
       companyPin={session.settings.pin_code}
+      companyConfigured={companyConfigured}
+      isAdmin={session.user.role === "admin"}
+      isDemo={session.company.is_demo}
       units={{ box: session.settings.units?.box, carton: session.settings.units?.carton }}
       customers={customers}
       transporters={transporters.map((row) => ({

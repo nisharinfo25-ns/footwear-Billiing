@@ -1,9 +1,8 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { CheckCircle2, LockKeyhole, ShieldCheck, Sparkles } from "lucide-react";
 import { BrandMark } from "@/components/brand";
 import { LoginForm } from "@/components/auth/login-form";
-import { getPublicBranding, getSession, hasAnyAccounts } from "@/lib/auth/session";
+import { getPublicBranding, getSession } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Sign In" };
@@ -13,9 +12,6 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ next?: string; setup?: string }>;
 }) {
-  const accounts = await hasAnyAccounts();
-  if (!accounts) redirect("/setup");
-
   let session = null;
   try {
     session = await getSession();
@@ -26,6 +22,10 @@ export default async function LoginPage({
 
   const branding = await getPublicBranding();
   const params = await searchParams;
+  const displayName =
+    branding?.companyName && branding.companyName !== "Not configured"
+      ? branding.companyName
+      : "Footwear Billing Software";
 
   return (
     <div className="grid min-h-screen bg-[#f4f4f5] lg:grid-cols-[1.05fr_1fr]">
@@ -39,7 +39,7 @@ export default async function LoginPage({
           }}
         />
         <div className="relative">
-          <BrandMark name={branding?.companyName} logoUrl={branding?.logoUrl} dark />
+          <BrandMark name={displayName} logoUrl={branding?.logoUrl} dark />
           <div className="mt-16 max-w-xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-gold-500/30 bg-gold-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-gold-300">
               <Sparkles className="h-3.5 w-3.5" /> Wholesale Footwear ERP
@@ -72,7 +72,7 @@ export default async function LoginPage({
       <div className="flex min-h-screen flex-col justify-center px-5 py-10 sm:px-10 lg:px-14">
         <div className="mx-auto w-full max-w-[420px]">
           <div className="mb-8 lg:hidden">
-            <BrandMark name={branding?.companyName} logoUrl={branding?.logoUrl} />
+            <BrandMark name={displayName} logoUrl={branding?.logoUrl} />
           </div>
           <div className="mb-6">
             <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-lg border border-ink-200 bg-white text-gold-700 shadow-sm">
@@ -80,9 +80,9 @@ export default async function LoginPage({
             </div>
             <h2 className="text-[26px] font-bold tracking-tight text-ink-900">Sign in to billing</h2>
             <p className="mt-1 text-[13px] text-ink-500">
-              {branding?.companyName
+              {branding?.companyName && branding.companyName !== "Not configured"
                 ? `Authorised access for ${branding.companyName}.`
-                : "Authorised billing staff access."}
+                : "Authorised access for Footwear Billing Software."}
             </p>
           </div>
 
@@ -97,13 +97,6 @@ export default async function LoginPage({
           <div className="mt-6 flex items-center gap-2 text-[11px] text-ink-400">
             <ShieldCheck className="h-3.5 w-3.5" />
             Protected route access · Role-based permissions · Server-side authorisation
-          </div>
-
-          <div className="mt-8 border-t border-ink-200 pt-4 text-[11px] text-ink-400">
-            New business installation?{" "}
-            <Link href="/setup" className="font-semibold text-gold-700 hover:underline">
-              Run initial setup
-            </Link>
           </div>
         </div>
       </div>

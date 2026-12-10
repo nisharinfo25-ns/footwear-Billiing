@@ -55,12 +55,26 @@ export const getSession = cache(async (): Promise<Session | null> => {
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError || !authData.user) return null;
 
-      const { data: profile, error: profileError } = await supabase
+      let { data: profile, error: profileError } = await supabase
         .from("profiles")
         .select("id, email, full_name, role, company_id, active")
         .eq("id", authData.user.id)
         .limit(1)
         .maybeSingle();
+
+      if (!profile && !profileError) {
+        const { data: ensured } = await supabase.rpc("rpc_ensure_user_profile");
+        if (ensured?.ok) {
+          const retry = await supabase
+            .from("profiles")
+            .select("id, email, full_name, role, company_id, active")
+            .eq("id", authData.user.id)
+            .limit(1)
+            .maybeSingle();
+          profile = retry.data;
+          profileError = retry.error;
+        }
+      }
 
       if (profileError || !profile || !profile.active) return null;
 

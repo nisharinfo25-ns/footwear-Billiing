@@ -97,6 +97,7 @@ export function InvoiceDocument({
   const transport = (invoice.transport ?? {}) as Record<string, any>;
   const isInter = invoice.supply_type === "inter";
   const cancelled = invoice.status === "cancelled";
+  const isDemoUnconfigured = !cancelled && (!company.gstin || company.name === "Not configured");
   const words = invoice.amount_in_words || numberToIndianWords(invoice.grand_total);
 
   return (
@@ -104,6 +105,10 @@ export function InvoiceDocument({
       {cancelled ? (
         <div className="eway-watermark">
           <span style={{ color: "rgba(120,0,0,0.13)", borderColor: "rgba(120,0,0,0.14)" }}>CANCELLED</span>
+        </div>
+      ) : isDemoUnconfigured ? (
+        <div className="eway-watermark">
+          <span style={{ color: "rgba(140,95,0,0.12)", borderColor: "rgba(140,95,0,0.14)" }}>DEMO INVOICE</span>
         </div>
       ) : null}
       <div className="eway-content">

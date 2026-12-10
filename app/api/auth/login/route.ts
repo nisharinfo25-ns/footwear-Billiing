@@ -55,12 +55,26 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { data: profile, error: profileError } = await supabase
+    let { data: profile, error: profileError } = await supabase
       .from("profiles")
       .select("id, active, company_id, full_name")
       .eq("id", data.user.id)
       .limit(1)
       .maybeSingle();
+
+    if (!profile && !profileError) {
+      const { data: ensured } = await supabase.rpc("rpc_ensure_user_profile");
+      if (ensured?.ok) {
+        const retry = await supabase
+          .from("profiles")
+          .select("id, active, company_id, full_name")
+          .eq("id", data.user.id)
+          .limit(1)
+          .maybeSingle();
+        profile = retry.data;
+        profileError = retry.error;
+      }
+    }
 
     if (profileError || !profile) {
       await supabase.auth.signOut();

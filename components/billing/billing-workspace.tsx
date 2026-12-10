@@ -171,6 +171,9 @@ export function BillingWorkspace({
   companyStateName,
   companyCity,
   companyPin,
+  companyConfigured = true,
+  isAdmin = false,
+  isDemo = false,
   units,
   customers,
   transporters,
@@ -182,6 +185,9 @@ export function BillingWorkspace({
   companyStateName: string;
   companyCity: string | null;
   companyPin: string | null;
+  companyConfigured?: boolean;
+  isAdmin?: boolean;
+  isDemo?: boolean;
   units: { box?: string; carton?: string };
   customers: CustomerOption[];
   transporters: TransporterOption[];
@@ -533,6 +539,20 @@ export function BillingWorkspace({
           </button>
         </div>
       </div>
+
+      {!companyConfigured && !isDemo ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-[12.5px] text-amber-900">
+          <span>
+            Business Name or GSTIN is not configured yet. You can create products, customers, and save invoice drafts;
+            configure Business Settings before issuing a real GST tax invoice.
+          </span>
+          {isAdmin ? (
+            <Link href="/settings" className="btn-dark btn-sm shrink-0">
+              Open Business Settings
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-4">

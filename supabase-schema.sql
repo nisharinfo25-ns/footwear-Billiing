@@ -511,7 +511,7 @@ returns jsonb language sql stable security definer set search_path = public as $
   select coalesce(
     (
       select jsonb_build_object(
-        'companyName', c.name,
+        'companyName', case when nullif(trim(c.name), '') is null or c.name = 'Not configured' then 'Footwear Billing Software' else c.name end,
         'logoUrl', cs.logo_url,
         'city', cs.city,
         'state', cs.state,
@@ -524,7 +524,7 @@ returns jsonb language sql stable security definer set search_path = public as $
       limit 1
     ),
     jsonb_build_object(
-      'companyName', 'Footwear Wholesale Billing',
+      'companyName', 'Footwear Billing Software',
       'logoUrl', null,
       'city', null,
       'state', null,
@@ -532,6 +532,69 @@ returns jsonb language sql stable security definer set search_path = public as $
     )
   )
 $$;
+
+-- Safe first-admin / default-company provisioning for authenticated Supabase users
+-- who do not yet have a profile row (only when no other company profiles exist).
+create or replace function public.rpc_ensure_user_profile()
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_email text;
+  v_full_name text;
+  v_company_id uuid;
+  v_profile_count integer;
+begin
+  if v_user_id is null then
+    return jsonb_build_object('ok', false, 'reason', 'unauthenticated');
+  end if;
+
+  if exists (select 1 from public.profiles where id = v_user_id) then
+    return jsonb_build_object('ok', true, 'created', false);
+  end if;
+
+  select count(*)::int into v_profile_count from public.profiles;
+  if v_profile_count > 0 then
+    return jsonb_build_object('ok', false, 'reason', 'no_profile');
+  end if;
+
+  select email, coalesce(nullif(trim(raw_user_meta_data->>'full_name'), ''), split_part(email, '@', 1), 'Administrator')
+  into v_email, v_full_name
+  from auth.users
+  where id = v_user_id;
+
+  if v_email is null then
+    return jsonb_build_object('ok', false, 'reason', 'auth_user_missing');
+  end if;
+
+  select id into v_company_id from public.companies where active = true order by created_at asc limit 1;
+
+  if v_company_id is null then
+    v_company_id := gen_random_uuid();
+    insert into public.companies (id, name, is_demo)
+    values (v_company_id, 'Not configured', false);
+
+    insert into public.company_settings (
+      company_id, state, state_code, invoice_prefix, invoice_start_number, financial_year
+    ) values (
+      v_company_id, 'Tamil Nadu', '33', 'INV', 1, '2026-27'
+    ) on conflict (company_id) do nothing;
+
+    insert into public.invoice_sequences (company_id, financial_year, prefix, next_number)
+    values (v_company_id, '2026-27', 'INV', 1)
+    on conflict (company_id, financial_year, prefix) do nothing;
+
+    perform public.seed_company_defaults(v_company_id);
+  end if;
+
+  insert into public.profiles (id, company_id, email, full_name, role, active)
+  values (v_user_id, v_company_id, lower(v_email), v_full_name, 'admin', true)
+  on conflict (id) do nothing;
+
+  insert into public.audit_logs (company_id, actor_id, actor_name, action, entity_type, entity_id, details)
+  values (v_company_id, v_user_id, v_full_name, 'company.auto_initialized', 'company', v_company_id, jsonb_build_object('email', lower(v_email)));
+
+  return jsonb_build_object('ok', true, 'created', true, 'companyId', v_company_id);
+end $$;
 
 -- ----------------------------------------------------------------------------
 -- Enable Row Level Security on ALL 19 business tables

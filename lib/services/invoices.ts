@@ -72,6 +72,17 @@ export type SaveInvoiceResult = {
 };
 
 export async function saveInvoice(session: Session, input: InvoiceInput): Promise<SaveInvoiceResult> {
+  if (input.status === "issued" && !session.company.is_demo) {
+    const missingName = !session.companyName || session.companyName.trim() === "" || session.companyName === "Not configured";
+    const missingGstin = !session.settings.gstin || !session.settings.gstin.trim();
+    if (missingName || missingGstin) {
+      throw new ServiceError(
+        "Complete your Company Name and GSTIN in Settings -> Business Settings before issuing a real GST tax invoice. You can still save as a Draft.",
+        400,
+      );
+    }
+  }
+
   const supplyType = supplyTypeFor(session.settings.state_code, input.placeOfSupplyCode || input.customer.billingStateCode);
   const factorUnits = session.settings.units;
 

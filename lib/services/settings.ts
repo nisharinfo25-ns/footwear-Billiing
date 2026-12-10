@@ -17,6 +17,9 @@ export async function saveSettings(session: Session, input: SettingsInput) {
   if (input.gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(input.gstin.toUpperCase())) {
     throw new ServiceError("The GSTIN format is invalid. Use a 15-character GSTIN.", 400);
   }
+  if (input.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(input.pan.toUpperCase())) {
+    throw new ServiceError("The PAN format is invalid. Use a 10-character PAN (e.g. ABCDE1234F).", 400);
+  }
   if (input.pinCode && !/^[1-9][0-9]{5}$/.test(input.pinCode)) {
     throw new ServiceError("The PIN code must be 6 digits.", 400);
   }
