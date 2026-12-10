@@ -25,7 +25,7 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error ?? "Sign-in failed. Please try again.");
+        setError(data.error ?? `Sign-in failed (${res.status}). Please try again.`);
         return;
       }
       const target = nextPath && nextPath.startsWith("/") ? nextPath : "/dashboard";
