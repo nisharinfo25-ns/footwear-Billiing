@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import type { PGlite } from "@electric-sql/pglite";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 type Row = Record<string, any>;
 export type QueryFn = <T = Row>(text: string, params?: unknown[]) => Promise<T[]>;
@@ -23,11 +24,11 @@ function isPostgres() {
 }
 
 export function usingLocalDatabase() {
-  return !isPostgres();
+  return !isPostgres() && !isSupabaseConfigured();
 }
 
 export function databaseModeLabel() {
-  return isPostgres() ? "Supabase PostgreSQL" : "Local embedded PostgreSQL";
+  return isPostgres() || isSupabaseConfigured() ? "Supabase PostgreSQL" : "Local embedded PostgreSQL";
 }
 
 async function runLocalMigrations(pg: PGlite) {
@@ -122,55 +123,74 @@ async function runCloudMigrations(sql: any) {
   }
 }
 
+function formatPgError(err: unknown): Error {
+  const msg = err instanceof Error ? err.message : String(err);
+  const code = (err as { code?: string } | null)?.code;
+  if (code === "28P01" || code === "28000" || /password authentication failed/i.test(msg)) {
+    return new Error(
+      "Database authentication failed. Verify your DATABASE_URL password and Supabase Transaction Pooler username format (postgres.<project_ref>).",
+    );
+  }
+  if (code === "42P01" || /relation .* does not exist/i.test(msg)) {
+    return new Error("Database schema is not initialized. Run supabase-schema.sql in the Supabase SQL Editor.");
+  }
+  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|timeout/i.test(msg)) {
+    return new Error("Cannot connect to the PostgreSQL server. Verify DATABASE_URL host, port, and SSL settings.");
+  }
+  return err instanceof Error ? err : new Error(msg);
+}
+
 async function createHandle(): Promise<DbHandle> {
   if (isPostgres()) {
-    if (process.env.NEXT_PUBLIC_SUPABASE_URL && !process.env.DATABASE_URL) {
-      throw new Error("DATABASE_URL is required when Supabase is configured.");
-    }
     const postgres = (await import("postgres")).default;
     const url = process.env.DATABASE_URL!;
     const isLocalPg = /localhost|127\.0\.0\.1/.test(url);
     const sql = postgres(url, {
-      max: 5,
-      idle_timeout: 20,
-      connect_timeout: 20,
+      max: process.env.VERCEL ? 1 : 5,
+      idle_timeout: 15,
+      connect_timeout: 15,
       prepare: false,
       ssl: isLocalPg ? false : "require",
       transform: { undefined: null },
     });
 
-    if (process.env.AUTO_MIGRATE !== "false") {
+    if (process.env.AUTO_MIGRATE === "true") {
       try {
         await runCloudMigrations(sql);
       } catch (err) {
-        console.error("[db] automatic migration failed", err);
-        throw new Error(
-          "Could not initialise the Supabase schema. Run the SQL files in supabase/migrations/ in the Supabase SQL editor, then retry. " +
-            (err instanceof Error ? err.message : ""),
-        );
+        console.error("[db] migration failed", err);
+        throw formatPgError(err);
       }
     }
 
     const query: QueryFn = async (text, params = []) => {
-      return (await sql.unsafe(text, params as any[])) as any[];
+      try {
+        return (await sql.unsafe(text, params as any[])) as any[];
+      } catch (err) {
+        throw formatPgError(err);
+      }
     };
 
     return {
       mode: "postgres",
       query,
       tx: async (fn) => {
-        return sql.begin(async (tx: any) => {
-          const txQuery: QueryFn = async (text, params = []) =>
-            (await tx.unsafe(text, params as any[])) as any[];
-          return fn({ query: txQuery });
-        });
+        try {
+          return await sql.begin(async (tx: any) => {
+            const txQuery: QueryFn = async (text, params = []) =>
+              (await tx.unsafe(text, params as any[])) as any[];
+            return fn({ query: txQuery });
+          });
+        } catch (err) {
+          throw formatPgError(err);
+        }
       },
     };
   }
 
   if (process.env.VERCEL) {
     throw new Error(
-      "DATABASE_URL is not configured. Add your Supabase connection string to the Vercel environment variables.",
+      "Direct PostgreSQL query was called without DATABASE_URL. Ensure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY are configured.",
     );
   }
 
