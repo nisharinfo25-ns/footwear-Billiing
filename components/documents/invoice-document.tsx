@@ -102,9 +102,9 @@ export function InvoiceDocument({
   const totalPairs = items.reduce((sum, item) => sum.plus(d(item.base_quantity || item.quantity)), d(0));
 
   const colWidths = isInter
-    ? ["3.5%", "13.5%", "18%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "10%", "13.5%"]
-    : ["3.5%", "13.5%", "18%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "4.5%", "6.5%", "4.5%", "8%"];
-  const fillerHeightMm = items.length > 0 && items.length < 16 ? Math.max(8, (16 - items.length) * 4.2) : 0;
+    ? ["3.5%", "14%", "18%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "9.5%", "13.5%"]
+    : ["3.5%", "14%", "17.5%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "4.5%", "7%", "4.5%", "7.5%"];
+  const fillerHeightMm = items.length > 0 && items.length < 12 ? Math.max(6, (12 - items.length) * 3.4) : 0;
 
   return (
     <div className="a4-sheet relative">
@@ -369,13 +369,6 @@ export function InvoiceDocument({
                 <div style={{ whiteSpace: "pre-line" }}>{invoice.terms || company.terms}</div>
               </div>
             ) : null}
-
-            {invoice.notes ? (
-              <div className="inv-box">
-                <div className="inv-box-title">Invoice Notes</div>
-                <div style={{ whiteSpace: "pre-line" }}>{invoice.notes}</div>
-              </div>
-            ) : null}
           </div>
 
           <div>
@@ -419,11 +412,7 @@ export function InvoiceDocument({
               </tbody>
             </table>
 
-            <div className="inv-sign-row" style={{ marginTop: "6mm" }}>
-              <div className="inv-sign-box">
-                <div className="inv-sign-space" />
-                <div className="inv-sign-line">Receiver&apos;s Signature</div>
-              </div>
+            <div className="inv-sign-row" style={{ marginTop: "4mm", justifyContent: "flex-end" }}>
               <div className="inv-sign-box">
                 <div className="inv-sign-space">
                   {showSignature && company.signature_url ? (
@@ -435,14 +424,6 @@ export function InvoiceDocument({
                 <div className="inv-sign-caption">Authorised Signatory</div>
               </div>
             </div>
-          </div>
-        </div>
-
-        <div className="inv-footer">
-          {company.invoice_notes ? <div style={{ marginBottom: "0.8mm" }}>{company.invoice_notes}</div> : null}
-          <div>
-            This is a computer-generated tax invoice. Goods once sold will not be taken back. Subject to
-            local jurisdiction. E&amp;OE.
           </div>
         </div>
       </div>

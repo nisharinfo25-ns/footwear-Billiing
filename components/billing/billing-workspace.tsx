@@ -232,6 +232,22 @@ export function BillingWorkspace({
   const catalogRef = useRef<ProductSearchRow[]>([]);
   const searchCacheRef = useRef<Map<string, ProductSearchRow[]>>(new Map());
   const searchReqIdRef = useRef(0);
+  const lineRefs = useRef<Map<string, { qty?: HTMLInputElement | null; rate?: HTMLInputElement | null; discount?: HTMLInputElement | null }>>(new Map());
+  const pendingFocusKeyRef = useRef<string | null>(null);
+  const addingGuardRef = useRef(false);
+
+  function focusAndSelect(el: HTMLInputElement | null | undefined) {
+    if (!el) return;
+    el.scrollIntoView({ block: "nearest", behavior: "auto" });
+    el.focus();
+    el.select();
+  }
+
+  function setLineRef(key: string, field: "qty" | "rate" | "discount", el: HTMLInputElement | null) {
+    const entry = lineRefs.current.get(key) ?? {};
+    entry[field] = el;
+    lineRefs.current.set(key, entry);
+  }
 
   const [idemKey] = useState(() => draft?.idempotencyKey || safeUuid());
   const [draftId, setDraftId] = useState<string | null>(draft?.id ?? null);
@@ -422,23 +438,40 @@ export function BillingWorkspace({
       .slice(0, 20);
   }, [customers, customerQuery]);
 
+  useEffect(() => {
+    if (!pendingFocusKeyRef.current) return;
+    const key = pendingFocusKeyRef.current;
+    const qtyEl = lineRefs.current.get(key)?.qty;
+    if (qtyEl) {
+      pendingFocusKeyRef.current = null;
+      window.requestAnimationFrame(() => focusAndSelect(qtyEl));
+    }
+  }, [lines]);
+
   function addProduct(row: ProductSearchRow) {
+    if (addingGuardRef.current) return;
+    addingGuardRef.current = true;
+    window.setTimeout(() => {
+      addingGuardRef.current = false;
+    }, 100);
+
     const unit = row.unit || "pairs";
-    setLines((prev) => {
-      const existing = prev.find((line) => line.variantId === row.variant_id);
-      if (existing) {
-        return prev.map((line) =>
+    const existing = lines.find((line) => line.variantId === row.variant_id);
+    if (existing) {
+      pendingFocusKeyRef.current = existing.key;
+      setLines((prev) =>
+        prev.map((line) =>
           line.key === existing.key ? { ...line, qty: String(d(line.qty).plus(1).toNumber()) } : line,
-        );
-      }
-      return [...prev, lineFromProduct(row, unit)];
-    });
+        ),
+      );
+    } else {
+      const nextLine = lineFromProduct(row, unit);
+      pendingFocusKeyRef.current = nextLine.key;
+      setLines((prev) => [...prev, nextLine]);
+    }
     setProductQuery("");
     setResults([]);
     setSearchOpen(false);
-    window.requestAnimationFrame(() => {
-      productInputRef.current?.focus();
-    });
   }
 
   function updateLine(key: string, patch: Partial<Line>) {
@@ -603,6 +636,11 @@ export function BillingWorkspace({
       setActiveResult((prev) => Math.max(prev - 1, 0));
     } else if (event.key === "Enter") {
       event.preventDefault();
+      event.stopPropagation();
+      if (!searchOpen && productQuery.trim()) {
+        setSearchOpen(true);
+        return;
+      }
       const row = results[activeResult];
       if (row) addProduct(row);
     } else if (event.key === "Escape") {
@@ -999,12 +1037,25 @@ export function BillingWorkspace({
                           </td>
                           <td className="border-b border-ink-100 px-1 py-2">
                             <input
+                              ref={(el) => setLineRef(line.key, "qty", el)}
                               type="number"
                               min="0.001"
                               step="0.001"
                               className="input h-8 w-[68px] px-1.5 text-[11px]"
                               value={line.qty}
                               onChange={(event) => updateLine(line.key, { qty: event.target.value })}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter") {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  if (!(Number(line.qty) > 0)) {
+                                    toast("Enter a quantity greater than zero.", "error");
+                                    focusAndSelect(event.currentTarget);
+                                    return;
+                                  }
+                                  focusAndSelect(lineRefs.current.get(line.key)?.rate);
+                                }
+                              }}
                             />
                           </td>
                           <td className="border-b border-ink-100 px-1 py-2">
@@ -1022,16 +1073,25 @@ export function BillingWorkspace({
                           </td>
                           <td className="border-b border-ink-100 px-1 py-2">
                             <input
+                              ref={(el) => setLineRef(line.key, "rate", el)}
                               type="number"
                               min="0"
                               step="0.01"
                               className="input h-8 w-[78px] px-1.5 text-[11px]"
                               value={line.rate}
                               onChange={(event) => updateLine(line.key, { rate: event.target.value })}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter") {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  focusAndSelect(lineRefs.current.get(line.key)?.discount);
+                                }
+                              }}
                             />
                           </td>
                           <td className="border-b border-ink-100 px-1 py-2">
                             <input
+                              ref={(el) => setLineRef(line.key, "discount", el)}
                               type="number"
                               min="0"
                               max="100"
@@ -1039,6 +1099,16 @@ export function BillingWorkspace({
                               className="input h-8 w-[62px] px-1.5 text-[11px]"
                               value={line.discount}
                               onChange={(event) => updateLine(line.key, { discount: event.target.value })}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter") {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  setProductQuery("");
+                                  setResults([]);
+                                  setSearchOpen(false);
+                                  focusAndSelect(productInputRef.current);
+                                }
+                              }}
                             />
                           </td>
                           <td className="border-b border-ink-100 px-1 py-2">

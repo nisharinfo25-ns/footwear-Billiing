@@ -240,10 +240,10 @@
 }
 
 .inv-party {
-  padding: 1.2mm 1.8mm;
-  font-size: 7.6pt;
-  line-height: 1.32;
-  min-height: 24mm;
+  padding: 1mm 1.5mm;
+  font-size: 7.4pt;
+  line-height: 1.28;
+  min-height: 17mm;
 }
 
 .inv-party + .inv-party {
@@ -299,10 +299,12 @@
   background: #ececec;
   font-weight: 700;
   text-align: left;
-  font-size: 6.7pt;
-  line-height: 1.2;
-  padding: 1mm 0.8mm;
-  white-space: nowrap;
+  font-size: 6.1pt;
+  line-height: 1.15;
+  padding: 1mm 0.5mm;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: normal;
 }
 
 .inv-table tbody td {
