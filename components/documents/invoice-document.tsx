@@ -172,12 +172,7 @@ export function InvoiceDocument({
             </div>
             <div className="party-line party-gstin">GSTIN/UIN: {invoice.customer_gstin || "Unregistered"}</div>
             <div className="party-line">
-              {[
-                invoice.customer_phone ? `Ph: ${invoice.customer_phone}` : null,
-                transport.transporter_name ? `Transport: ${transport.transporter_name}` : null,
-              ]
-                .filter(Boolean)
-                .join("  |  ")}
+              {invoice.customer_phone ? `Ph: ${invoice.customer_phone}` : "\u00a0"}
             </div>
           </div>
           <div className="inv-party">
@@ -190,35 +185,14 @@ export function InvoiceDocument({
             </div>
             <div className="party-line party-gstin">GSTIN/UIN: {invoice.customer_gstin || "Unregistered"}</div>
             <div className="party-line">
-              {[
-                showTransport && transport.transporter_name ? `Transport: ${transport.transporter_name}` : null,
-                showTransport && transport.vehicle_number ? `Veh: ${transport.vehicle_number}` : null,
-              ]
-                .filter(Boolean)
-                .join("  |  ") || "\u00a0"}
+              <strong>Transport:</strong> {transport.transporter_name || "Pending"}
+              {showTransport && transport.vehicle_number ? `  |  Veh: ${transport.vehicle_number}` : ""}
+              {invoice.place_of_supply_code
+                ? `  |  Place of Supply: ${stateName(invoice.place_of_supply_code) || invoice.place_of_supply || "-"} (${invoice.place_of_supply_code})`
+                : ""}
             </div>
           </div>
         </div>
-
-        {/* Compact Sales Information Strip */}
-        <table className="inv-sales-strip">
-          <tbody>
-            <tr>
-              <td><span className="slbl">Sales Type:</span> {isInter ? "Inter-State (IGST)" : "Intra-State (GST)"}</td>
-              <td><span className="slbl">Payment Type:</span> <span style={{ textTransform: "capitalize" }}>{invoice.payment_type}</span></td>
-              <td><span className="slbl">Cases:</span> {transport.cases || "-"}</td>
-              <td><span className="slbl">Sales Mode:</span> Wholesale</td>
-              <td><span className="slbl">Pay Terms:</span> {invoice.payment_type === "credit" ? "Credit" : "Immediate"}</td>
-            </tr>
-            <tr>
-              <td><span className="slbl">Transport:</span> {transport.transporter_name || "-"}</td>
-              <td><span className="slbl">Rate:</span> Wholesale</td>
-              <td><span className="slbl">Order Type:</span> Direct</td>
-              <td><span className="slbl">Delivery By:</span> {transport.lr_number ? `LR ${transport.lr_number}` : transport.transport_mode || "Counter / Road"}</td>
-              <td><span className="slbl">Place of Supply:</span> {stateName(invoice.place_of_supply_code) || invoice.place_of_supply || "-"}</td>
-            </tr>
-          </tbody>
-        </table>
 
         {/* Exact 14-Column (or 12-Column Interstate) Product Table */}
         <table className="inv-table">
@@ -332,23 +306,19 @@ export function InvoiceDocument({
           </tfoot>
         </table>
 
-        <div className="inv-lower">
-          <div className="inv-lower-left">
-            <div className="inv-box">
-              <div className="inv-pairs-row">
-                <span><strong>Total Pairs:</strong> {qty(totalPairs.toFixed(2))}</span>
-                <span><strong>Discount Amount:</strong> ₹ {money(invoice.discount_total)}</span>
-                <span><strong>Additional Discount Amount:</strong> ₹ 0.00</span>
-              </div>
-              <div style={{ marginTop: "1mm" }}>
-                <span className="inv-box-title" style={{ marginRight: "4px" }}>Amount in Words:</span>
-                <span className="inv-words">{words}</span>
-              </div>
+        <div className="inv-lower-clean">
+          <div className="inv-lower-left-clean">
+            <div className="inv-summary-meta">
+              <span><strong>Total Pairs:</strong> {qty(totalPairs.toFixed(2))}</span>
+              <span><strong>Discount Amount:</strong> ₹ {money(invoice.discount_total)}</span>
+              <span><strong>Additional Discount Amount:</strong> ₹ 0.00</span>
             </div>
-
+            <div>
+              <strong>Amount in Words:</strong>{" "}
+              <span className="inv-words">{words}</span>
+            </div>
             {showBank ? (
-              <div className="inv-box">
-                <div className="inv-box-title">Bank Details</div>
+              <div className="inv-bank-clean">
                 <div>
                   <strong>Bank Account Name:</strong> {company.name}
                   {"  |  "}
@@ -362,57 +332,54 @@ export function InvoiceDocument({
                 </div>
               </div>
             ) : null}
-
             {showTerms && (invoice.terms || company.terms) ? (
-              <div className="inv-box">
-                <div className="inv-box-title">Business Terms</div>
-                <div style={{ whiteSpace: "pre-line" }}>{invoice.terms || company.terms}</div>
+              <div className="inv-terms-clean">
+                <strong>Business Terms:</strong>{" "}
+                <span style={{ whiteSpace: "pre-line" }}>{invoice.terms || company.terms}</span>
               </div>
             ) : null}
           </div>
 
-          <div>
-            <table className="inv-summary">
-              <tbody>
-                <tr>
-                  <td className="lbl">Total Amount Before Tax</td>
-                  <td className="val">₹ {money(invoice.taxable_total)}</td>
-                </tr>
-                {!isInter ? (
-                  <>
-                    <tr>
-                      <td className="lbl">CGST Amount</td>
-                      <td className="val">₹ {money(invoice.cgst_total)}</td>
-                    </tr>
-                    <tr>
-                      <td className="lbl">SGST Amount</td>
-                      <td className="val">₹ {money(invoice.sgst_total)}</td>
-                    </tr>
-                  </>
-                ) : (
-                  <tr>
-                    <td className="lbl">IGST Amount</td>
-                    <td className="val">₹ {money(invoice.igst_total)}</td>
-                  </tr>
-                )}
-                {d(invoice.additional_charges).greaterThan(0) ? (
-                  <tr>
-                    <td className="lbl">{invoice.additional_charges_label || "Other Charges"}</td>
-                    <td className="val">₹ {money(invoice.additional_charges)}</td>
-                  </tr>
-                ) : null}
-                <tr>
-                  <td className="lbl">Rounding Off</td>
-                  <td className="val">₹ {money(invoice.round_off)}</td>
-                </tr>
-                <tr className="grand">
-                  <td className="lbl">Net Amount</td>
-                  <td className="val">₹ {money(invoice.grand_total)}</td>
-                </tr>
-              </tbody>
-            </table>
+          <div className="inv-lower-right-clean">
+            <div className="inv-summary-clean">
+              <div className="inv-summary-row">
+                <span>Total Amount Before Tax</span>
+                <span className="val">₹ {money(invoice.taxable_total)}</span>
+              </div>
+              {!isInter ? (
+                <>
+                  <div className="inv-summary-row">
+                    <span>CGST Amount</span>
+                    <span className="val">₹ {money(invoice.cgst_total)}</span>
+                  </div>
+                  <div className="inv-summary-row">
+                    <span>SGST Amount</span>
+                    <span className="val">₹ {money(invoice.sgst_total)}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="inv-summary-row">
+                  <span>IGST Amount</span>
+                  <span className="val">₹ {money(invoice.igst_total)}</span>
+                </div>
+              )}
+              {d(invoice.additional_charges).greaterThan(0) ? (
+                <div className="inv-summary-row">
+                  <span>{invoice.additional_charges_label || "Other Charges"}</span>
+                  <span className="val">₹ {money(invoice.additional_charges)}</span>
+                </div>
+              ) : null}
+              <div className="inv-summary-row">
+                <span>Rounding Off</span>
+                <span className="val">₹ {money(invoice.round_off)}</span>
+              </div>
+              <div className="inv-summary-row grand">
+                <span>Net Amount</span>
+                <span className="val">₹ {money(invoice.grand_total)}</span>
+              </div>
+            </div>
 
-            <div className="inv-sign-row" style={{ marginTop: "4mm", justifyContent: "flex-end" }}>
+            <div className="inv-sign-row" style={{ marginTop: "5mm", justifyContent: "flex-end" }}>
               <div className="inv-sign-box">
                 <div className="inv-sign-space">
                   {showSignature && company.signature_url ? (
