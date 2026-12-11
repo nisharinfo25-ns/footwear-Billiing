@@ -358,9 +358,11 @@
   display: grid;
   grid-template-columns: 1fr 68mm;
   gap: 5mm;
-  margin-top: 1.6mm;
-  border: 0.6pt solid #000;
-  padding: 2mm 2.5mm;
+  margin-top: 2.2mm;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
   break-inside: avoid;
 }
 
@@ -536,7 +538,7 @@
 }
 
 .inv-sign-line {
-  border-top: 0.6pt solid #000;
+  border-top: none;
   padding-top: 1mm;
   font-weight: 700;
 }
