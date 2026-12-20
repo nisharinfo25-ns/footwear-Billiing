@@ -92,6 +92,7 @@ export function ReportsWorkspace({
   customers,
   products,
   stock,
+  extras,
   from,
   to,
   company,
@@ -102,6 +103,16 @@ export function ReportsWorkspace({
   customers: CustomerReport[];
   products: ProductReport[];
   stock: StockReport[];
+  extras?: {
+    purchaseCount: number;
+    purchaseTotal: string;
+    purchaseDue: string;
+    collectionsTotal: string;
+    expensesTotal: string;
+    cogsTotal: string;
+    grossProfit: string;
+    movements: Array<{ date: string; article: string; product: string; type: string; qty: number; ref: string }>;
+  };
   from: string;
   to: string;
   company: { name: string; gstin: string | null; city: string | null; state: string | null };
@@ -269,6 +280,40 @@ export function ReportsWorkspace({
         </div>
         <button type="submit" className="btn-dark btn-sm">Apply</button>
         <a href="/reports" className="btn-ghost btn-sm">All time</a>
+        {(() => {
+          const today = todayIST();
+          const dt = new Date(`${today}T00:00:00Z`);
+          const fmt = (x: Date) => x.toISOString().slice(0, 10);
+          const yesterday = fmt(new Date(dt.getTime() - 86400000));
+          const day = dt.getUTCDay();
+          const weekStart = fmt(new Date(dt.getTime() - ((day === 0 ? 6 : day - 1) * 86400000)));
+          const lastWeekEnd = fmt(new Date(new Date(`${weekStart}T00:00:00Z`).getTime() - 86400000));
+          const lastWeekStart = fmt(new Date(new Date(`${lastWeekEnd}T00:00:00Z`).getTime() - 6 * 86400000));
+          const monthStart = `${today.slice(0, 7)}-01`;
+          const prevMonthEnd = fmt(new Date(new Date(`${monthStart}T00:00:00Z`).getTime() - 86400000));
+          const prevMonthStart = `${prevMonthEnd.slice(0, 7)}-01`;
+          const yr = Number(today.slice(0, 4));
+          const mo = Number(today.slice(5, 7));
+          const fyStart = `${mo >= 4 ? yr : yr - 1}-04-01`;
+          const presets = [
+            { label: "Today", f: today, t: today },
+            { label: "Yesterday", f: yesterday, t: yesterday },
+            { label: "This Week", f: weekStart, t: today },
+            { label: "Last Week", f: lastWeekStart, t: lastWeekEnd },
+            { label: "This Month", f: monthStart, t: today },
+            { label: "Last Month", f: prevMonthStart, t: prevMonthEnd },
+            { label: "Current FY", f: fyStart, t: today },
+          ];
+          return (
+            <div className="flex flex-wrap items-center gap-1 basis-full pt-1">
+              {presets.map((p) => (
+                <a key={p.label} href={`/reports?from=${p.f}&to=${p.t}`} className="btn-outline btn-xs">
+                  {p.label}
+                </a>
+              ))}
+            </div>
+          );
+        })()}
         <div className="ml-auto flex items-center gap-2 text-[11.5px] text-ink-400">
           <Download className="h-3.5 w-3.5" /> Excel includes summary, GST, customers, products and stock.
         </div>
@@ -496,6 +541,60 @@ export function ReportsWorkspace({
               )}
             </tbody>
           </table>
+
+          {extras ? (
+            <>
+              <h2 style={{ fontSize: "10pt", margin: "5mm 0 1.5mm" }}>Purchases, Collections &amp; Financial Summary</h2>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Purchases ({extras.purchaseCount})</th>
+                    <th>Supplier Payable</th>
+                    <th>Customer Collections</th>
+                    <th>Expenses</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>{inr(extras.purchaseTotal)}</strong></td>
+                    <td><strong>{inr(extras.purchaseDue)}</strong></td>
+                    <td><strong>{inr(extras.collectionsTotal)}</strong></td>
+                    <td><strong>{inr(extras.expensesTotal)}</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <h2 style={{ fontSize: "10pt", margin: "5mm 0 1.5mm" }}>Recent Stock Movement Activity</h2>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Article</th>
+                    <th>Product</th>
+                    <th>Type</th>
+                    <th className="num">Qty Delta</th>
+                    <th>Ref</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {extras.movements.length === 0 ? (
+                    <tr><td colSpan={6}>No stock movements recorded in this period.</td></tr>
+                  ) : (
+                    extras.movements.slice(0, 40).map((m, idx) => (
+                      <tr key={`${m.article}-${m.date}-${idx}`}>
+                        <td>{formatDate(m.date)}</td>
+                        <td>{m.article}</td>
+                        <td>{m.product}</td>
+                        <td>{m.type}</td>
+                        <td className="num">{m.qty > 0 ? `+${m.qty}` : m.qty}</td>
+                        <td>{m.ref}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </>
+          ) : null}
 
           <p style={{ marginTop: "6mm", fontSize: "7pt", textAlign: "center", color: "#444" }}>
             Computer-generated report · {company.name} · Figures in Indian Rupees (₹)

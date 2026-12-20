@@ -12,10 +12,11 @@ export default async function CustomersPage() {
   if (!session) return null;
 
   let customers: CustomerRow[] = [];
+  const ledgerEntries: any[] = [];
 
   if (isSupabaseConfigured()) {
     const supabase = await createSupabaseServerClient();
-    const [{ data: custRows }, { data: invRows }] = await Promise.all([
+    const [{ data: custRows }, { data: invRows }, { data: payRows }, { data: retRows }] = await Promise.all([
       supabase
         .from("customers")
         .select(
@@ -26,9 +27,20 @@ export default async function CustomersPage() {
         .limit(2000),
       supabase
         .from("invoices")
-        .select("customer_id, balance_due")
+        .select("id, customer_id, invoice_number, invoice_date, grand_total, balance_due")
         .eq("company_id", session.companyId)
-        .eq("status", "issued"),
+        .eq("status", "issued")
+        .order("invoice_date", { ascending: true }),
+      supabase
+        .from("payments")
+        .select("id, customer_id, paid_at, amount, method, reference, notes")
+        .eq("company_id", session.companyId)
+        .order("paid_at", { ascending: true }),
+      supabase
+        .from("sales_returns")
+        .select("id, customer_id, return_date, return_number, grand_total, reason")
+        .eq("company_id", session.companyId)
+        .order("return_date", { ascending: true }),
     ]);
 
     const statsMap = new Map<string, { outstanding: number; count: number }>();
@@ -38,7 +50,44 @@ export default async function CustomersPage() {
       cur.count += 1;
       if (Number(inv.balance_due) > 0) cur.outstanding += Number(inv.balance_due);
       statsMap.set(inv.customer_id, cur);
+      ledgerEntries.push({
+        id: `inv-${inv.id}`,
+        customer_id: inv.customer_id,
+        date: inv.invoice_date,
+        type: "Sales Invoice",
+        reference: inv.invoice_number ?? "-",
+        description: `GST Invoice ${inv.invoice_number ?? ""}`,
+        debit: Number(inv.grand_total ?? 0),
+        credit: 0,
+      });
     }
+    for (const p of payRows ?? []) {
+      if (!p.customer_id) continue;
+      ledgerEntries.push({
+        id: `pay-${p.id}`,
+        customer_id: p.customer_id,
+        date: p.paid_at,
+        type: "Payment",
+        reference: p.reference ?? p.method,
+        description: p.notes || `Payment (${p.method})`,
+        debit: 0,
+        credit: Number(p.amount ?? 0),
+      });
+    }
+    for (const r of retRows ?? []) {
+      if (!r.customer_id) continue;
+      ledgerEntries.push({
+        id: `ret-${r.id}`,
+        customer_id: r.customer_id,
+        date: r.return_date,
+        type: "Sales Return",
+        reference: r.return_number,
+        description: r.reason || `Credit Note ${r.return_number}`,
+        debit: 0,
+        credit: Number(r.grand_total ?? 0),
+      });
+    }
+    ledgerEntries.sort((a, b) => a.date.localeCompare(b.date));
 
     customers = (custRows ?? []).map((c: any) => {
       const st = statsMap.get(c.id) ?? { outstanding: 0, count: 0 };
@@ -66,5 +115,5 @@ export default async function CustomersPage() {
     );
   }
 
-  return <CustomersManager customers={customers} />;
+  return <CustomersManager customers={customers} ledgerEntries={ledgerEntries} />;
 }

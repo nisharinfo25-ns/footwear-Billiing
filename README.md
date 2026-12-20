@@ -1,6 +1,6 @@
 # Footwear Wholesale GST Billing Software
 
-Wholesale GST billing, inventory, customer ledger, reports, and demonstration E-Way Bill system built with **Next.js 15**, **TypeScript**, **Tailwind CSS**, and **Supabase** (PostgreSQL + Auth + Storage + Row Level Security).
+Wholesale & retail footwear billing, GST invoicing, purchase management, inventory tracking, customer & supplier ledgers, accounts, and reports built with **Next.js 15**, **TypeScript**, **Tailwind CSS**, and **Supabase** (PostgreSQL + Auth + Storage + Row Level Security).
 
 ---
 
@@ -23,12 +23,9 @@ EWAY_MODE=demo
 1. Open your Supabase project dashboard and go to **SQL Editor**.
 2. Open the file [`supabase-schema.sql`](./supabase-schema.sql) from the root of this repository.
 3. Copy and paste the entire contents into a new SQL query and click **Run**.
-4. The script is **idempotent** and safe to re-run without deleting existing business data. It creates:
-   - All 19 tables (`companies`, `company_settings`, `profiles`, `customers`, `customer_addresses`, `products`, `product_variants`, `hsn_tax_rates`, `transporters`, `vehicles`, `invoice_sequences`, `invoices`, `invoice_items`, `invoice_drafts`, `eway_bills`, `stock_movements`, `payments`, `expenses`, `audit_logs`)
-   - Trigram (`pg_trgm`) and B-tree indexes for fast search across thousands of records
-   - Row Level Security (RLS) policies with company-level isolation and role-based access (`admin` / `staff`)
-   - `company-assets` Storage bucket and admin-only upload policies
-   - Transactional PostgreSQL RPC functions (`rpc_save_invoice`, `rpc_cancel_invoice`, `rpc_adjust_stock`, `rpc_record_payment`, `rpc_generate_eway_bill`, `rpc_cancel_eway_bill`, `rpc_update_company_settings`, `rpc_dashboard_summary`, `rpc_reports_summary`)
+4. Next, open [`supabase-schema-v2.sql`](./supabase-schema-v2.sql), paste into the SQL Editor, and click **Run** to add Suppliers, Purchases, Purchase Returns, Sales Returns, Supplier/Customer Ledgers, and atomic RPCs without deleting existing data.
+5. The scripts are **idempotent** and safe to re-run without deleting existing business data.
+6. Use **Settings → Backup** (`/api/settings/backup`) at any time to download a full JSON backup of your company data.
 
 ---
 

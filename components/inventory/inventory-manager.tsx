@@ -2,10 +2,21 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownUp, Boxes, History, PackageSearch, Search, SlidersHorizontal } from "lucide-react";
+import {
+  Boxes,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  History,
+  PackageSearch,
+  Search,
+  SlidersHorizontal,
+} from "lucide-react";
+import * as XLSX from "xlsx";
 import { Modal } from "@/components/ui/modal";
 import { Badge, EmptyState, Spinner } from "@/components/ui";
 import { toast } from "@/components/ui/toast";
+import { formatDate, todayIST } from "@/lib/dates";
 import { inr, num } from "@/lib/money";
 
 export type InventoryVariant = {
@@ -13,29 +24,53 @@ export type InventoryVariant = {
   product_id: string;
   name: string;
   article_number: string;
+  brand?: string | null;
+  category?: string | null;
+  size_range?: string | null;
   size: string;
   colour: string;
   sku: string | null;
   unit: string;
+  purchase_rate?: string | number;
   wholesale_rate: string | number;
   stock_quantity: string | number;
   low_stock_level: string | number | null;
   active: boolean;
+  updated_at?: string;
 };
 
 export type MovementRow = {
   id: string;
   movement_type: string;
   quantity: string | number;
+  previous_stock?: string | number | null;
   balance_after: string | number | null;
   notes: string | null;
   reference_type: string | null;
+  reference_number?: string | null;
   created_at: string;
   created_by_name: string | null;
   article_number: string;
   name: string;
   size: string;
   colour: string;
+};
+
+type GroupedArticle = {
+  productId: string;
+  articleNumber: string;
+  name: string;
+  brand: string;
+  category: string;
+  sizeRange: string;
+  colours: string[];
+  totalPairs: number;
+  purchaseRate: number;
+  salesRate: number;
+  threshold: number;
+  lastUpdated: string | null;
+  variants: InventoryVariant[];
+  byColour: Array<{ colour: string; total: number; variants: InventoryVariant[] }>;
 };
 
 export function InventoryManager({
@@ -52,38 +87,137 @@ export function InventoryManager({
   const router = useRouter();
   const [tab, setTab] = useState<"stock" | "movements">("stock");
   const [query, setQuery] = useState("");
+  const [catFilter, setCatFilter] = useState("all");
   const [stockFilter, setStockFilter] = useState("all");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<InventoryVariant | null>(null);
   const [form, setForm] = useState({ quantity: "", movementType: "adjustment", notes: "" });
   const [busy, setBusy] = useState(false);
 
+  const categories = useMemo(
+    () => Array.from(new Set(variants.map((v) => v.category).filter(Boolean))).sort() as string[],
+    [variants],
+  );
+
+  const grouped = useMemo<GroupedArticle[]>(() => {
+    const map = new Map<string, InventoryVariant[]>();
+    for (const v of variants) {
+      const list = map.get(v.product_id) ?? [];
+      list.push(v);
+      map.set(v.product_id, list);
+    }
+
+    const result: GroupedArticle[] = [];
+    for (const [productId, list] of map.entries()) {
+      const first = list[0];
+      const totalPairs = list.reduce((s, v) => s + num(v.stock_quantity), 0);
+      const threshold = num(first.low_stock_level ?? defaultThreshold);
+      const colourMap = new Map<string, InventoryVariant[]>();
+      for (const v of list) {
+        const c = v.colour || "Default";
+        const arr = colourMap.get(c) ?? [];
+        arr.push(v);
+        colourMap.set(c, arr);
+      }
+      const byColour = Array.from(colourMap.entries()).map(([colour, vars]) => ({
+        colour,
+        total: vars.reduce((s, x) => s + num(x.stock_quantity), 0),
+        variants: vars.sort((a, b) => a.size.localeCompare(b.size, undefined, { numeric: true })),
+      }));
+      const sizes = Array.from(new Set(list.map((v) => v.size).filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true }),
+      );
+      const sizeRange = first.size_range || (sizes.length > 1 ? `${sizes[0]}*${sizes[sizes.length - 1]}` : sizes[0] || "-");
+      const lastUpdated = list.reduce<string | null>((latest, v) => {
+        if (!v.updated_at) return latest;
+        return !latest || v.updated_at > latest ? v.updated_at : latest;
+      }, null);
+
+      result.push({
+        productId,
+        articleNumber: first.article_number,
+        name: first.name,
+        brand: first.brand ?? "",
+        category: first.category ?? "",
+        sizeRange,
+        colours: Array.from(colourMap.keys()),
+        totalPairs,
+        purchaseRate: num(first.purchase_rate ?? 0),
+        salesRate: num(first.wholesale_rate ?? 0),
+        threshold,
+        lastUpdated,
+        variants: list,
+        byColour,
+      });
+    }
+    return result.sort((a, b) => a.articleNumber.localeCompare(b.articleNumber));
+  }, [variants, defaultThreshold]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return variants.filter((variant) => {
-      const stock = num(variant.stock_quantity);
-      const threshold = num(variant.low_stock_level ?? defaultThreshold);
-      if (stockFilter === "low" && stock > threshold) return false;
-      if (stockFilter === "out" && stock !== 0) return false;
-      if (stockFilter === "negative" && stock >= 0) return false;
+    return grouped.filter((g) => {
+      if (catFilter !== "all" && g.category !== catFilter) return false;
+      if (stockFilter === "low" && (g.totalPairs <= 0 || g.totalPairs > g.threshold)) return false;
+      if (stockFilter === "out" && g.totalPairs > 0) return false;
       if (!q) return true;
       return (
-        variant.name.toLowerCase().includes(q) ||
-        variant.article_number.toLowerCase().includes(q) ||
-        (variant.sku ?? "").toLowerCase().includes(q) ||
-        variant.size.toLowerCase().includes(q) ||
-        variant.colour.toLowerCase().includes(q)
+        g.articleNumber.toLowerCase().includes(q) ||
+        g.name.toLowerCase().includes(q) ||
+        g.brand.toLowerCase().includes(q) ||
+        g.category.toLowerCase().includes(q) ||
+        g.colours.some((c) => c.toLowerCase().includes(q)) ||
+        g.variants.some((v) => v.size.toLowerCase().includes(q) || (v.sku ?? "").toLowerCase().includes(q))
       );
     });
-  }, [variants, query, stockFilter, defaultThreshold]);
+  }, [grouped, query, catFilter, stockFilter]);
 
   const stats = useMemo(() => {
-    const stock = variants.reduce((sum, variant) => sum + num(variant.stock_quantity), 0);
-    const value = variants.reduce((sum, variant) => sum + num(variant.stock_quantity) * num(variant.wholesale_rate), 0);
-    const low = variants.filter((variant) => num(variant.stock_quantity) <= num(variant.low_stock_level ?? defaultThreshold)).length;
-    const out = variants.filter((variant) => num(variant.stock_quantity) <= 0).length;
-    return { stock, value, low, out };
-  }, [variants, defaultThreshold]);
+    const today = todayIST();
+    const totalProducts = grouped.length;
+    const totalPairs = grouped.reduce((s, g) => s + g.totalPairs, 0);
+    const totalValue = variants.reduce((s, v) => s + num(v.stock_quantity) * num(v.wholesale_rate), 0);
+    const lowStock = grouped.filter((g) => g.totalPairs > 0 && g.totalPairs <= g.threshold).length;
+    const outOfStock = grouped.filter((g) => g.totalPairs <= 0).length;
+    let todayIn = 0;
+    let todayOut = 0;
+    for (const m of movements) {
+      if (String(m.created_at).slice(0, 10) === today) {
+        const q = num(m.quantity);
+        if (q > 0) todayIn += q;
+        if (q < 0) todayOut += Math.abs(q);
+      }
+    }
+    return { totalProducts, totalPairs, totalValue, lowStock, outOfStock, todayIn, todayOut };
+  }, [grouped, variants, movements]);
+
+  function toggleExpand(productId: string) {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(productId)) next.delete(productId);
+      else next.add(productId);
+      return next;
+    });
+  }
+
+  function exportExcel() {
+    const rows = variants.map((v) => ({
+      Article: v.article_number,
+      Product: v.name,
+      Category: v.category ?? "",
+      Colour: v.colour,
+      Size: v.size,
+      SKU: v.sku ?? "",
+      "Available Pairs": num(v.stock_quantity),
+      "Purchase Rate": num(v.purchase_rate ?? 0),
+      "Sales Rate": num(v.wholesale_rate),
+      Value: num(v.stock_quantity) * num(v.wholesale_rate),
+    }));
+    const sheet = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet, "Inventory");
+    XLSX.writeFile(wb, `inventory-${todayIST()}.xlsx`);
+  }
 
   function openAdjust(variant: InventoryVariant) {
     setSelected(variant);
@@ -95,7 +229,7 @@ export function InventoryManager({
     if (!selected) return;
     const qty = Number(form.quantity);
     if (!qty) {
-      toast("Enter a non-zero quantity. Use a negative value to reduce stock.", "error");
+      toast("Enter a non-zero quantity.", "error");
       return;
     }
     setBusy(true);
@@ -127,83 +261,127 @@ export function InventoryManager({
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="page-title">Inventory</h1>
-          <p className="page-subtitle">Variant-wise stock, valuation, low-stock alerts and the complete movement ledger.</p>
+          <p className="page-subtitle">Article-grouped footwear inventory with colour &amp; size-wise pair breakdown and movement audit.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-ink-200 bg-white p-1">
-          <button className={`btn-sm rounded-md ${tab === "stock" ? "btn-dark" : "btn-ghost"}`} onClick={() => setTab("stock")}><Boxes className="h-3.5 w-3.5" /> Stock</button>
-          <button className={`btn-sm rounded-md ${tab === "movements" ? "btn-dark" : "btn-ghost"}`} onClick={() => setTab("movements")}><History className="h-3.5 w-3.5" /> Movements</button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="btn-outline btn-sm" onClick={exportExcel}>
+            <Download className="h-3.5 w-3.5" /> Excel
+          </button>
+          <div className="flex items-center gap-1 rounded-lg border border-ink-200 bg-white p-1">
+            <button className={`btn-sm rounded-md ${tab === "stock" ? "btn-dark" : "btn-ghost"}`} onClick={() => setTab("stock")}>
+              <Boxes className="h-3.5 w-3.5" /> Stock ({grouped.length})
+            </button>
+            <button className={`btn-sm rounded-md ${tab === "movements" ? "btn-dark" : "btn-ghost"}`} onClick={() => setTab("movements")}>
+              <History className="h-3.5 w-3.5" /> Movements ({movements.length})
+            </button>
+          </div>
         </div>
       </div>
 
-      <div className="mb-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <div className="stat-card"><div className="stat-label">Total Stock</div><div className="stat-value">{stats.stock.toLocaleString("en-IN")}</div><div className="mt-1 text-[11px] text-ink-400">Pairs across active variants</div></div>
-        <div className="stat-card"><div className="stat-label">Stock Value</div><div className="stat-value">{inr(stats.value, 0)}</div><div className="mt-1 text-[11px] text-ink-400">At wholesale rates</div></div>
-        <div className="stat-card"><div className="stat-label">Low Stock</div><div className="stat-value text-amber-700">{stats.low}</div><div className="mt-1 text-[11px] text-ink-400">At or below configured level</div></div>
-        <div className="stat-card"><div className="stat-label">Out of Stock</div><div className="stat-value text-red-700">{stats.out}</div><div className="mt-1 text-[11px] text-ink-400">Zero or negative stock</div></div>
+      <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-7">
+        <div className="stat-card"><div className="stat-label">Total Products</div><div className="stat-value">{stats.totalProducts}</div></div>
+        <div className="stat-card"><div className="stat-label">Available Pairs</div><div className="stat-value">{stats.totalPairs.toLocaleString("en-IN")}</div></div>
+        <div className="stat-card"><div className="stat-label">Stock Value</div><div className="stat-value">{inr(stats.totalValue, 0)}</div></div>
+        <div className="stat-card"><div className="stat-label">Low Stock</div><div className="stat-value text-amber-700">{stats.lowStock}</div></div>
+        <div className="stat-card"><div className="stat-label">Out of Stock</div><div className="stat-value text-red-700">{stats.outOfStock}</div></div>
+        <div className="stat-card"><div className="stat-label">Today Stock In</div><div className="stat-value text-emerald-700">+{stats.todayIn}</div></div>
+        <div className="stat-card"><div className="stat-label">Today Stock Out</div><div className="stat-value text-red-700">-{stats.todayOut}</div></div>
       </div>
 
       {tab === "stock" ? (
         <>
-          <div className="card mb-3 p-3">
+          <div className="card mb-4 p-3">
             <div className="grid grid-cols-1 gap-2 md:grid-cols-4">
-              <div className="relative md:col-span-3">
+              <div className="relative md:col-span-2">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
-                <input className="input pl-8" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search product, article, SKU, size or colour" />
+                <input className="input pl-8" placeholder="Search article, product, colour, size, or SKU" value={query} onChange={(e) => setQuery(e.target.value)} />
               </div>
+              <select className="select" value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+                <option value="all">All categories</option>
+                {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
               <select className="select" value={stockFilter} onChange={(e) => setStockFilter(e.target.value)}>
-                <option value="all">All variants</option>
+                <option value="all">All stock levels</option>
                 <option value="low">Low stock</option>
-                <option value="out">Zero stock</option>
-                <option value="negative">Negative stock</option>
+                <option value="out">Out of stock</option>
               </select>
             </div>
           </div>
 
           <section className="card">
             {filtered.length === 0 ? (
-              <EmptyState icon={<PackageSearch className="h-5 w-5" />} title="No variants match" description="Adjust the filters or add products with size/colour variants." />
+              <EmptyState icon={<PackageSearch className="h-5 w-5" />} title="No inventory items found" description="Adjust filters or record a purchase to add stock." />
             ) : (
               <div className="table-wrap">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Product</th>
-                      <th>Variant</th>
-                      <th>SKU</th>
-                      <th className="text-right">Stock</th>
-                      <th className="text-right">Low level</th>
-                      <th className="text-right">Wholesale</th>
-                      <th className="text-right">Stock value</th>
-                      <th>Status</th>
                       <th></th>
+                      <th>Article No.</th>
+                      <th>Product Name</th>
+                      <th>Category</th>
+                      <th>Colours</th>
+                      <th>Size Range</th>
+                      <th className="text-right">Total Pairs</th>
+                      <th className="text-right">Pur. Rate</th>
+                      <th className="text-right">Sales Rate</th>
+                      <th>Status</th>
+                      <th>Updated</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((variant) => {
-                      const stock = num(variant.stock_quantity);
-                      const threshold = num(variant.low_stock_level ?? defaultThreshold);
-                      const value = stock * num(variant.wholesale_rate);
+                    {filtered.map((g) => {
+                      const isOpen = expanded.has(g.productId);
+                      const statusTone = g.totalPairs <= 0 ? "danger" : g.totalPairs <= g.threshold ? "warning" : "success";
+                      const statusLabel = g.totalPairs <= 0 ? "Out of Stock" : g.totalPairs <= g.threshold ? "Low Stock" : "In Stock";
                       return (
-                        <tr key={variant.id}>
-                          <td className="max-w-[230px]">
-                            <div className="truncate font-medium text-ink-800">{variant.name}</div>
-                            <div className="text-[10.5px] text-ink-400">{variant.article_number}</div>
-                          </td>
-                          <td className="whitespace-nowrap text-[12px]">Size {variant.size || "-"} · {variant.colour || "-"}</td>
-                          <td className="text-[11.5px] text-ink-500">{variant.sku || "-"}</td>
-                          <td className={`text-right font-bold ${stock <= 0 ? "text-red-700" : stock <= threshold ? "text-amber-700" : "text-ink-900"}`}>{stock.toLocaleString("en-IN")}</td>
-                          <td className="text-right text-[11.5px] text-ink-500">{threshold}</td>
-                          <td className="text-right">{inr(variant.wholesale_rate, 0)}</td>
-                          <td className="text-right">{inr(value, 0)}</td>
-                          <td><Badge tone={!variant.active ? "neutral" : stock <= 0 ? "danger" : stock <= threshold ? "warning" : "success"}>{!variant.active ? "Inactive" : stock <= 0 ? "Out" : stock <= threshold ? "Low" : "In stock"}</Badge></td>
-                          <td className="text-right">
-                            {isAdmin ? (
-                              <button className="btn-outline btn-xs" onClick={() => openAdjust(variant)}><SlidersHorizontal className="h-3 w-3" /> Adjust</button>
-                            ) : (
-                              <span className="text-[10.5px] text-ink-400">Admin only</span>
-                            )}
-                          </td>
-                        </tr>
+                        <>
+                          <tr key={g.productId} className="cursor-pointer hover:bg-ink-50/70" onClick={() => toggleExpand(g.productId)}>
+                            <td className="w-6">{isOpen ? <ChevronDown className="h-4 w-4 text-ink-500" /> : <ChevronRight className="h-4 w-4 text-ink-400" />}</td>
+                            <td className="font-semibold text-ink-900">{g.articleNumber}</td>
+                            <td className="font-medium text-ink-800">{g.name}</td>
+                            <td className="text-[12px]">{g.category || "-"}</td>
+                            <td className="text-[12px]">{g.colours.join(", ")}</td>
+                            <td className="text-[12px]">{g.sizeRange}</td>
+                            <td className="text-right font-bold">{g.totalPairs.toLocaleString("en-IN")}</td>
+                            <td className="text-right">{inr(g.purchaseRate, 0)}</td>
+                            <td className="text-right">{inr(g.salesRate, 0)}</td>
+                            <td><Badge tone={statusTone}>{statusLabel}</Badge></td>
+                            <td className="text-[11px] text-ink-400">{g.lastUpdated ? formatDate(g.lastUpdated.slice(0, 10)) : "-"}</td>
+                          </tr>
+                          {isOpen ? (
+                            <tr key={`${g.productId}-details`}>
+                              <td colSpan={11} className="bg-ink-50/60 px-6 py-3">
+                                <div className="space-y-2">
+                                  {g.byColour.map((c) => (
+                                    <div key={c.colour} className="rounded border border-ink-200 bg-white p-2.5">
+                                      <div className="mb-1.5 flex items-center justify-between text-[12px] font-semibold text-ink-800">
+                                        <span>Colour: {c.colour}</span>
+                                        <span className="text-gold-700">{c.colour} Total: {c.total} pairs</span>
+                                      </div>
+                                      <div className="flex flex-wrap gap-2">
+                                        {c.variants.map((v) => (
+                                          <div key={v.id} className="flex items-center gap-2 rounded border border-ink-200 px-2.5 py-1 text-[11.5px]">
+                                            <span>Size <strong>{v.size || "-"}</strong>: <strong>{num(v.stock_quantity)}</strong></span>
+                                            {isAdmin ? (
+                                              <button
+                                                type="button"
+                                                className="text-gold-700 hover:underline"
+                                                onClick={(e) => { e.stopPropagation(); openAdjust(v); }}
+                                              >
+                                                <SlidersHorizontal className="h-3 w-3" />
+                                              </button>
+                                            ) : null}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          ) : null}
+                        </>
                       );
                     })}
                   </tbody>
@@ -214,43 +392,40 @@ export function InventoryManager({
         </>
       ) : (
         <section className="card">
-          <div className="card-header">
-            <h2 className="card-title">Stock movement ledger</h2>
-            <Badge tone="neutral">{movements.length} recent entries</Badge>
-          </div>
           {movements.length === 0 ? (
-            <EmptyState icon={<History className="h-5 w-5" />} title="No stock movements" description="Opening stock, sales, cancellations and manual adjustments appear here." />
+            <EmptyState icon={<History className="h-5 w-5" />} title="No stock movements recorded" description="Opening stock, purchases, sales, and adjustments appear here." />
           ) : (
             <div className="table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Date</th>
-                    <th>Product</th>
+                    <th>Date &amp; Time</th>
+                    <th>Article / Product</th>
+                    <th>Colour / Size</th>
                     <th>Type</th>
-                    <th className="text-right">Quantity</th>
-                    <th className="text-right">Balance</th>
-                    <th>Reference / notes</th>
+                    <th className="text-right">Prev</th>
+                    <th className="text-right">Qty</th>
+                    <th className="text-right">Updated</th>
+                    <th>Reference</th>
                     <th>By</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {movements.map((row) => {
-                    const qty = num(row.quantity);
+                  {movements.map((m) => {
+                    const q = num(m.quantity);
                     return (
-                      <tr key={row.id}>
-                        <td className="whitespace-nowrap text-[11.5px]">{new Date(row.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</td>
-                        <td className="max-w-[230px]">
-                          <div className="truncate font-medium text-ink-800">{row.name}</div>
-                          <div className="text-[10.5px] text-ink-400">{row.article_number} · {row.size} / {row.colour}</div>
+                      <tr key={m.id}>
+                        <td className="whitespace-nowrap text-[11.5px]">{m.created_at.slice(0, 16).replace("T", " ")}</td>
+                        <td><span className="font-semibold">{m.article_number}</span> · {m.name}</td>
+                        <td>{m.colour || "-"} / {m.size || "-"}</td>
+                        <td><Badge tone={q > 0 ? "success" : q < 0 ? "warning" : "neutral"}>{m.movement_type.replace("_", " ")}</Badge></td>
+                        <td className="text-right">{m.previous_stock ?? "-"}</td>
+                        <td className={`text-right font-semibold ${q > 0 ? "text-emerald-700" : q < 0 ? "text-red-700" : ""}`}>
+                          {q > 0 ? `+${q}` : q}
                         </td>
-                        <td><MovementBadge type={row.movement_type} /></td>
-                        <td className={`text-right font-semibold ${qty < 0 ? "text-red-700" : "text-emerald-700"}`}>{qty > 0 ? "+" : ""}{qty.toLocaleString("en-IN")}</td>
-                        <td className="text-right">{row.balance_after === null ? "-" : num(row.balance_after).toLocaleString("en-IN")}</td>
-                        <td className="max-w-[260px]">
-                          <div className="truncate text-[11.5px] text-ink-600">{row.notes || row.reference_type || "-"}</div>
-                        </td>
-                        <td className="max-w-[110px] truncate text-[11px] text-ink-500">{row.created_by_name ?? "System"}</td>
+                        <td className="text-right font-semibold">{m.balance_after ?? "-"}</td>
+                        <td className="text-[11.5px]">{m.reference_number || m.notes || m.reference_type || "-"}</td>
+                        <td className="text-[11.5px] text-ink-500">{m.created_by_name || "-"}</td>
                       </tr>
                     );
                   })}
@@ -264,39 +439,35 @@ export function InventoryManager({
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title="Adjust stock"
-        subtitle={selected ? `${selected.name} · ${selected.article_number} · Size ${selected.size || "-"} / ${selected.colour || "-"}` : ""}
-        size="sm"
-        footer={<><button className="btn-outline btn-sm" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary btn-sm" onClick={saveAdjustment} disabled={busy}>{busy ? <Spinner /> : <ArrowDownUp className="h-3.5 w-3.5" />} Save adjustment</button></>}
+        title={`Adjust Stock · ${selected?.article_number ?? ""} (${selected?.colour ?? ""} / Size ${selected?.size ?? ""})`}
+        subtitle="Every manual stock adjustment records an auditable stock movement."
+        size="md"
+        footer={
+          <>
+            <button className="btn-outline btn-sm" onClick={() => setOpen(false)}>Cancel</button>
+            <button className="btn-primary btn-sm" onClick={saveAdjustment} disabled={busy}>{busy ? <Spinner /> : null} Apply Adjustment</button>
+          </>
+        }
       >
-        <div className="space-y-3 p-4">
-          <div className="rounded-md border border-ink-200 bg-ink-50 px-3 py-2 text-[12px] text-ink-600">
-            Current stock: <strong className="text-ink-900">{selected ? num(selected.stock_quantity).toLocaleString("en-IN") : 0}</strong> {selected?.unit || "pairs"}
-          </div>
+        <div className="grid grid-cols-1 gap-3 p-4">
           <div>
-            <label className="label">Quantity change *</label>
-            <input type="number" step="1" className="input" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} placeholder="e.g. 24 to add, -3 to reduce" />
-            <p className="mt-1 text-[10.5px] text-ink-400">Use a negative number to reduce stock. Zero is not allowed.</p>
-          </div>
-          <div>
-            <label className="label">Movement type</label>
+            <label className="label">Movement Type</label>
             <select className="select" value={form.movementType} onChange={(e) => setForm({ ...form, movementType: e.target.value })}>
-              <option value="adjustment">Adjustment</option>
-              <option value="purchase">Purchase / stock in</option>
-              <option value="return">Customer return</option>
+              <option value="adjustment">Manual Adjustment</option>
+              <option value="purchase">Purchase</option>
+              <option value="return">Return</option>
             </select>
           </div>
           <div>
-            <label className="label">Notes</label>
-            <input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Reason or supplier reference" />
+            <label className="label">Quantity (+ to add, - to remove) *</label>
+            <input type="number" className="input" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">Reason / Notes</label>
+            <input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </div>
         </div>
       </Modal>
     </div>
   );
-}
-
-function MovementBadge({ type }: { type: string }) {
-  const tone = type === "sale" ? "danger" : type === "cancellation" || type === "return" || type === "purchase" ? "success" : "info";
-  return <Badge tone={tone}>{type.charAt(0).toUpperCase() + type.slice(1)}</Badge>;
 }

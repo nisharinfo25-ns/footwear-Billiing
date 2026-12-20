@@ -45,6 +45,25 @@ export default async function ReportsPage({
   let customers: CustomerReport[] = [];
   let products: ProductReport[] = [];
   let stock: StockReport[] = [];
+  let extras: {
+    purchaseCount: number;
+    purchaseTotal: string;
+    purchaseDue: string;
+    collectionsTotal: string;
+    expensesTotal: string;
+    cogsTotal: string;
+    grossProfit: string;
+    movements: Array<{ date: string; article: string; product: string; type: string; qty: number; ref: string }>;
+  } = {
+    purchaseCount: 0,
+    purchaseTotal: "0",
+    purchaseDue: "0",
+    collectionsTotal: "0",
+    expensesTotal: "0",
+    cogsTotal: "0",
+    grossProfit: "0",
+    movements: [],
+  };
 
   if (isSupabaseConfigured()) {
     const supabase = await createSupabaseServerClient();
@@ -52,14 +71,80 @@ export default async function ReportsPage({
     const pTo = to || "2099-12-31";
     const threshold = Number(session.settings.low_stock_threshold ?? 6) || 6;
 
-    const [{ data: rpcData }, varRes] = await Promise.all([
+    const [{ data: rpcData }, varRes, payRes, expRes, purRes, movRes] = await Promise.all([
       supabase.rpc("rpc_reports_summary", { p_from: pFrom, p_to: pTo }),
       supabase
         .from("product_variants")
-        .select("size, colour, stock_quantity, wholesale_rate, low_stock_level, product:products!inner(name, article_number, wholesale_rate, low_stock_level)")
+        .select("id, size, colour, stock_quantity, wholesale_rate, purchase_rate, low_stock_level, product:products!inner(name, article_number, wholesale_rate, purchase_rate, low_stock_level)")
         .eq("company_id", companyId)
         .limit(5000),
+      (() => {
+        let req = supabase.from("payments").select("amount").eq("company_id", companyId).limit(5000);
+        if (from) req = req.gte("paid_at", from);
+        if (to) req = req.lte("paid_at", to);
+        return req;
+      })(),
+      (() => {
+        let req = supabase.from("expenses").select("amount").eq("company_id", companyId).limit(5000);
+        if (from) req = req.gte("expense_date", from);
+        if (to) req = req.lte("expense_date", to);
+        return req;
+      })(),
+      (async () => {
+        try {
+          let req = supabase
+            .from("purchases")
+            .select("net_amount, balance_due")
+            .eq("company_id", companyId)
+            .neq("status", "cancelled")
+            .limit(5000);
+          if (from) req = req.gte("purchase_date", from);
+          if (to) req = req.lte("purchase_date", to);
+          return await req;
+        } catch {
+          return { data: [] };
+        }
+      })(),
+      (async () => {
+        try {
+          let req = supabase
+            .from("stock_movements")
+            .select("created_at, movement_type, quantity_delta, reference_number, variant:product_variants(product:products(name, article_number))")
+            .eq("company_id", companyId)
+            .order("created_at", { ascending: false })
+            .limit(100);
+          if (from) req = req.gte("created_at", `${from}T00:00:00`);
+          if (to) req = req.lte("created_at", `${to}T23:59:59`);
+          return await req;
+        } catch {
+          return { data: [] };
+        }
+      })(),
     ]);
+
+    const purRows = ((purRes as any)?.data ?? []) as Array<{ net_amount: number; balance_due: number }>;
+    const collectionsTotal = (payRes.data ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0);
+    const expensesTotal = (expRes.data ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0);
+    const purchaseTotal = purRows.reduce((s, r) => s + Number(r.net_amount ?? 0), 0);
+    const purchaseDue = purRows.reduce((s, r) => s + Number(r.balance_due ?? 0), 0);
+    const movList = ((movRes as any)?.data ?? []).map((m: any) => ({
+      date: String(m.created_at ?? "").slice(0, 10),
+      article: m.variant?.product?.article_number ?? "-",
+      product: m.variant?.product?.name ?? "-",
+      type: m.movement_type ?? "-",
+      qty: Number(m.quantity_delta ?? 0),
+      ref: m.reference_number ?? "-",
+    }));
+    extras = {
+      purchaseCount: purRows.length,
+      purchaseTotal: purchaseTotal.toFixed(2),
+      purchaseDue: purchaseDue.toFixed(2),
+      collectionsTotal: collectionsTotal.toFixed(2),
+      expensesTotal: expensesTotal.toFixed(2),
+      cogsTotal: "0",
+      grossProfit: "0",
+      movements: movList,
+    };
 
     // Fetch invoices & items in pages to populate monthly, product, and full summary fields (>1000 records safe)
     const allInvoices: any[] = [];
@@ -329,6 +414,7 @@ export default async function ReportsPage({
       customers={customers}
       products={products}
       stock={stock}
+      extras={extras}
       from={from}
       to={to}
       company={{

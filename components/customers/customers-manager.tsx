@@ -3,12 +3,24 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Pencil, Plus, Power, Search, UserPlus, Users } from "lucide-react";
+import { BookOpen, Pencil, Plus, Power, Search, UserPlus, Users } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Badge, EmptyState, Spinner } from "@/components/ui";
 import { toast } from "@/components/ui/toast";
 import { INDIAN_STATES } from "@/lib/constants";
+import { formatDate } from "@/lib/dates";
 import { inr, num } from "@/lib/money";
+
+export type CustomerLedgerItem = {
+  id: string;
+  customer_id: string;
+  date: string;
+  type: string;
+  reference: string;
+  description: string;
+  debit: number;
+  credit: number;
+};
 
 export type CustomerRow = {
   id: string;
@@ -65,13 +77,45 @@ function toForm(row: CustomerRow | null): CustomerForm {
   };
 }
 
-export function CustomersManager({ customers }: { customers: CustomerRow[] }) {
+export function CustomersManager({
+  customers,
+  ledgerEntries = [],
+}: {
+  customers: CustomerRow[];
+  ledgerEntries?: CustomerLedgerItem[];
+}) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("active");
   const [open, setOpen] = useState(false);
+  const [ledgerCustomer, setLedgerCustomer] = useState<CustomerRow | null>(null);
   const [form, setForm] = useState<CustomerForm>(() => toForm(null));
   const [busy, setBusy] = useState<string | null>(null);
+
+  const activeLedger = useMemo(() => {
+    if (!ledgerCustomer) return [];
+    let running = num(ledgerCustomer.opening_balance ?? 0);
+    const rows: Array<CustomerLedgerItem & { running: number }> = [];
+    if (running !== 0) {
+      rows.push({
+        id: "opening",
+        customer_id: ledgerCustomer.id,
+        date: "",
+        type: "Opening",
+        reference: "OPENING",
+        description: "Opening Balance",
+        debit: running > 0 ? running : 0,
+        credit: running < 0 ? Math.abs(running) : 0,
+        running,
+      });
+    }
+    for (const e of ledgerEntries) {
+      if (e.customer_id !== ledgerCustomer.id) continue;
+      running += e.debit - e.credit;
+      rows.push({ ...e, running });
+    }
+    return rows;
+  }, [ledgerCustomer, ledgerEntries]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -230,6 +274,9 @@ export function CustomersManager({ customers }: { customers: CustomerRow[] }) {
                     <td><Badge tone={row.active ? "success" : "neutral"}>{row.active ? "Active" : "Inactive"}</Badge></td>
                     <td>
                       <div className="flex justify-end gap-1">
+                        <button className="btn-outline btn-xs" onClick={() => setLedgerCustomer(row)} title="View Ledger">
+                          <BookOpen className="h-3 w-3" /> Ledger
+                        </button>
                         <button className="btn-ghost btn-xs" onClick={() => { setForm(toForm(row)); setOpen(true); }} title="Edit"><Pencil className="h-3.5 w-3.5" /></button>
                         <button className="btn-ghost btn-xs" onClick={() => toggle(row)} disabled={busy === row.id} title={row.active ? "Deactivate" : "Activate"}>
                           {busy === row.id ? <Spinner /> : <Power className={`h-3.5 w-3.5 ${row.active ? "text-red-500" : "text-emerald-600"}`} />}
@@ -265,6 +312,55 @@ export function CustomersManager({ customers }: { customers: CustomerRow[] }) {
           <div><label className="label">Credit limit</label><input type="number" min="0" step="0.01" className="input" value={form.creditLimit} onChange={(e) => setForm({ ...form, creditLimit: e.target.value })} placeholder="Optional" /></div>
           <div className="sm:col-span-2 lg:col-span-3"><label className="label">Notes</label><textarea className="textarea" rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
           <label className="flex items-center gap-2 text-[13px] font-medium text-ink-700"><input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Active customer</label>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(ledgerCustomer)}
+        onClose={() => setLedgerCustomer(null)}
+        title={`Customer Ledger · ${ledgerCustomer?.name ?? ""}`}
+        subtitle={`Outstanding Balance: ${inr(ledgerCustomer?.outstanding ?? 0)}`}
+        size="xl"
+        footer={
+          <>
+            <button className="btn-outline btn-sm" onClick={() => setLedgerCustomer(null)}>Close</button>
+            <Link href="/accounts" className="btn-primary btn-sm">Receive Payment</Link>
+          </>
+        }
+      >
+        <div className="p-4">
+          {activeLedger.length === 0 ? (
+            <div className="py-8 text-center text-[13px] text-ink-400">No ledger transactions recorded yet for this customer.</div>
+          ) : (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Type</th>
+                    <th>Invoice / Ref No</th>
+                    <th>Description</th>
+                    <th className="text-right">Debit</th>
+                    <th className="text-right">Credit</th>
+                    <th className="text-right">Running Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeLedger.map((e) => (
+                    <tr key={e.id}>
+                      <td className="whitespace-nowrap">{e.date ? formatDate(e.date) : "-"}</td>
+                      <td><Badge tone={e.debit > 0 ? "warning" : "success"}>{e.type}</Badge></td>
+                      <td className="font-semibold">{e.reference}</td>
+                      <td>{e.description}</td>
+                      <td className="text-right">{e.debit > 0 ? inr(e.debit) : "-"}</td>
+                      <td className="text-right text-emerald-700">{e.credit > 0 ? inr(e.credit) : "-"}</td>
+                      <td className="text-right font-semibold">{inr(e.running)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </Modal>
     </div>

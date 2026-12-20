@@ -17,6 +17,7 @@ import { Badge, EmptyState, Spinner } from "@/components/ui";
 import { toast } from "@/components/ui/toast";
 import { FOOTWEAR_CATEGORIES } from "@/lib/constants";
 import { inr, num, plainINR } from "@/lib/money";
+import { parseFootwearSizeRange } from "@/lib/size-range";
 
 export type VariantRow = {
   id: string;
@@ -42,6 +43,7 @@ export type ProductRow = {
   colour: string | null;
   hsn_code: string;
   mrp: string | number;
+  purchase_rate?: string | number;
   wholesale_rate: string | number;
   gst_rate: string | number;
   unit: string;
@@ -89,6 +91,7 @@ type ProductForm = {
   colour: string;
   hsnCode: string;
   mrp: string;
+  purchaseRate: string;
   wholesaleRate: string;
   gstRate: string;
   unit: string;
@@ -128,6 +131,7 @@ function productToForm(product: ProductRow | null, defaultGst: string): ProductF
       colour: "",
       hsnCode: "6402",
       mrp: "",
+      purchaseRate: "",
       wholesaleRate: "",
       gstRate: defaultGst,
       unit: "pairs",
@@ -147,6 +151,7 @@ function productToForm(product: ProductRow | null, defaultGst: string): ProductF
     colour: product.colour ?? "",
     hsnCode: product.hsn_code,
     mrp: String(product.mrp ?? ""),
+    purchaseRate: String(product.purchase_rate ?? ""),
     wholesaleRate: String(product.wholesale_rate ?? ""),
     gstRate: String(product.gst_rate ?? ""),
     unit: product.unit || "pairs",
@@ -250,6 +255,41 @@ export function ProductsManager({
     setProductOpen(true);
   }
 
+  function applySizeRange(rawRange: string, colourOverride?: string) {
+    const { sizes, error } = parseFootwearSizeRange(rawRange);
+    if (error) {
+      toast(error, "error");
+      return;
+    }
+    if (!sizes.length) return;
+    const col = (colourOverride ?? productForm.colour).trim();
+    const art = productForm.articleNumber.trim();
+    setProductForm((prev) => {
+      const existing = prev.variants.filter((v) => v.size.trim() || v.id);
+      const existingKeys = new Set(existing.map((v) => `${v.size.toLowerCase()}|${v.colour.toLowerCase()}`));
+      const added: VariantForm[] = [];
+      for (const s of sizes) {
+        const key = `${s.toLowerCase()}|${col.toLowerCase()}`;
+        if (!existingKeys.has(key)) {
+          existingKeys.add(key);
+          added.push({
+            id: null,
+            size: s,
+            colour: col,
+            sku: art ? `${art}-${col ? `${col.slice(0, 3).toUpperCase()}-` : ""}${s}` : "",
+            mrp: "",
+            rate: "",
+            gst: "",
+            openingStock: "0",
+            lowStock: "",
+            active: true,
+          });
+        }
+      }
+      return { ...prev, variants: [...existing, ...added] };
+    });
+  }
+
   function openEdit(product: ProductRow) {
     setProductForm(productToForm(product, String(product.gst_rate)));
     setProductOpen(true);
@@ -290,6 +330,7 @@ export function ProductsManager({
           colour: productForm.colour,
           hsnCode: productForm.hsnCode,
           mrp: Number(productForm.mrp) || 0,
+          purchaseRate: Number(productForm.purchaseRate) || 0,
           wholesaleRate: Number(productForm.wholesaleRate) || 0,
           gstRate: Number(productForm.gstRate) || 0,
           unit: productForm.unit || "pairs",
@@ -586,11 +627,32 @@ export function ProductsManager({
             <div><label className="label">Article number *</label><input className="input uppercase" value={productForm.articleNumber} onChange={(e) => setProductForm({ ...productForm, articleNumber: e.target.value.toUpperCase() })} /></div>
             <div><label className="label">Brand</label><input className="input" value={productForm.brand} onChange={(e) => setProductForm({ ...productForm, brand: e.target.value })} /></div>
             <div><label className="label">Category</label><select className="select" value={productForm.category} onChange={(e) => setProductForm({ ...productForm, category: e.target.value })}><option value="">Select</option>{FOOTWEAR_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}</select></div>
-            <div><label className="label">Size range</label><input className="input" value={productForm.sizeRange} onChange={(e) => setProductForm({ ...productForm, sizeRange: e.target.value })} placeholder="6-10" /></div>
+            <div>
+              <label className="label">Size (e.g. 8*10, 6*10, 8)</label>
+              <div className="flex gap-1.5">
+                <input
+                  className="input"
+                  value={productForm.sizeRange}
+                  onChange={(e) => setProductForm({ ...productForm, sizeRange: e.target.value })}
+                  onBlur={(e) => {
+                    if (e.target.value.trim()) applySizeRange(e.target.value);
+                  }}
+                  placeholder="8*10"
+                />
+                <button
+                  type="button"
+                  className="btn-outline btn-xs shrink-0"
+                  onClick={() => applySizeRange(productForm.sizeRange)}
+                >
+                  Generate
+                </button>
+              </div>
+            </div>
             <div><label className="label">Colour</label><input className="input" value={productForm.colour} onChange={(e) => setProductForm({ ...productForm, colour: e.target.value })} /></div>
             <div><label className="label">HSN code *</label><input className="input" value={productForm.hsnCode} onChange={(e) => setProductForm({ ...productForm, hsnCode: e.target.value })} /></div>
             <div><label className="label">Default MRP</label><input type="number" min="0" step="0.01" className="input" value={productForm.mrp} onChange={(e) => setProductForm({ ...productForm, mrp: e.target.value })} /></div>
-            <div><label className="label">Wholesale rate</label><input type="number" min="0" step="0.01" className="input" value={productForm.wholesaleRate} onChange={(e) => setProductForm({ ...productForm, wholesaleRate: e.target.value })} /></div>
+            <div><label className="label">Purchase rate</label><input type="number" min="0" step="0.01" className="input" value={productForm.purchaseRate} onChange={(e) => setProductForm({ ...productForm, purchaseRate: e.target.value })} /></div>
+            <div><label className="label">Sales rate</label><input type="number" min="0" step="0.01" className="input" value={productForm.wholesaleRate} onChange={(e) => setProductForm({ ...productForm, wholesaleRate: e.target.value })} /></div>
             <div><label className="label">GST rate %</label><input type="number" min="0" max="50" step="0.01" className="input" value={productForm.gstRate} onChange={(e) => setProductForm({ ...productForm, gstRate: e.target.value })} /></div>
             <div><label className="label">Unit</label><select className="select" value={productForm.unit} onChange={(e) => setProductForm({ ...productForm, unit: e.target.value })}><option value="pairs">pairs</option><option value={units.box || "box"}>{units.box || "box"}</option><option value={units.carton || "carton"}>{units.carton || "carton"}</option></select></div>
             <div><label className="label">Low-stock level</label><input type="number" min="0" className="input" value={productForm.lowStockLevel} onChange={(e) => setProductForm({ ...productForm, lowStockLevel: e.target.value })} placeholder="Use global default" /></div>

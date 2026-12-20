@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, FileText, Truck } from "lucide-react";
+import { ArrowLeft, FileText } from "lucide-react";
 import { getSession } from "@/lib/auth/session";
 import { getInvoiceFull } from "@/lib/services/invoices";
 import { InvoiceDocument, resolveDocumentCompany } from "@/components/documents/invoice-document";
 import { PrintToolbar } from "@/components/documents/print-toolbar";
 import { InvoiceActions } from "@/components/invoices/invoice-actions";
 import { Badge } from "@/components/ui";
-import { EWAY_STATUS_LABELS, PAYMENT_STATUS_LABELS } from "@/lib/constants";
+import { PAYMENT_STATUS_LABELS } from "@/lib/constants";
 import { formatDate } from "@/lib/dates";
 import { inr } from "@/lib/money";
 import type { Invoice } from "@/lib/types";
@@ -31,15 +31,14 @@ export default async function InvoiceDetailPage({
 
   const invoice = raw as unknown as Invoice;
   const company = resolveDocumentCompany(invoice, session.companyName, session.settings);
-  const eway = invoice.eway ?? null;
 
   return (
     <div className="page-wrap">
       <PrintToolbar
         documentId="invoice-document"
-        filename={`${(invoice.invoice_number ?? "draft").replace(/[\\/]/g, "-")}.pdf`}
-        backHref="/invoices"
-        backLabel="Invoice History"
+        filename={`${(invoice.invoice_number ?? "quotation").replace(/[\\/]/g, "-")}.pdf`}
+        backHref="/billing?tab=history"
+        backLabel="Bill History"
         autoPrint={query.print === "1"}
       >
         <InvoiceActions
@@ -58,32 +57,23 @@ export default async function InvoiceDetailPage({
             transport: invoice.transport,
           }}
           isAdmin={session.user.role === "admin"}
-          defaultCity={session.settings.city}
-          defaultPin={session.settings.pin_code}
-          hasEway={Boolean(eway)}
-          ewayId={eway?.id ?? null}
         />
       </PrintToolbar>
 
       <div className="no-print mb-3 flex flex-wrap items-center gap-2">
-        <Link href="/invoices" className="btn-ghost btn-sm">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to history
+        <Link href="/billing?tab=history" className="btn-ghost btn-sm">
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to billing
         </Link>
         <span className="text-ink-300">/</span>
         <span className="text-[12.5px] font-semibold text-ink-700">
-          {invoice.invoice_number ?? "Draft invoice"}
+          {invoice.invoice_number ?? "Quotation / Draft"}
         </span>
         <Badge tone={invoice.status === "issued" ? "success" : invoice.status === "cancelled" ? "danger" : "warning"}>
-          {invoice.status === "issued" ? "Issued" : invoice.status === "cancelled" ? "Cancelled" : "Draft"}
+          {invoice.status === "issued" ? "Issued" : invoice.status === "cancelled" ? "Cancelled" : "Quotation"}
         </Badge>
         <Badge tone={invoice.payment_status === "paid" ? "success" : invoice.payment_status === "partial" ? "warning" : "danger"}>
           {PAYMENT_STATUS_LABELS[invoice.payment_status] ?? invoice.payment_status}
         </Badge>
-        {invoice.eway_status !== "not_required" ? (
-          <Badge tone={invoice.eway_status === "demo_generated" ? "success" : "warning"}>
-            <Truck className="h-3 w-3" /> {EWAY_STATUS_LABELS[invoice.eway_status] ?? invoice.eway_status}
-          </Badge>
-        ) : null}
         <span className="ml-auto flex flex-wrap items-center gap-4 text-[11.5px] text-ink-500">
           <span className="inline-flex items-center gap-1">
             <FileText className="h-3.5 w-3.5" /> {formatDate(invoice.invoice_date)}

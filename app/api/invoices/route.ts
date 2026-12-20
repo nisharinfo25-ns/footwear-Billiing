@@ -63,6 +63,37 @@ export async function GET(request: NextRequest) {
   const auth = await apiSession();
   if ("response" in auth) return auth.response;
 
+  const mode = request.nextUrl.searchParams.get("mode");
+  if (mode === "list") {
+    const status = request.nextUrl.searchParams.get("status") ?? "all";
+    const q = (request.nextUrl.searchParams.get("q") ?? "").trim();
+    try {
+      const supabase = await createSupabaseServerClient();
+      let req = supabase
+        .from("invoices")
+        .select(
+          "id, invoice_number, invoice_date, customer_id, customer_name, customer_phone, customer_gstin, supply_type, payment_type, payment_status, status, subtotal, tax_total, grand_total, amount_received, balance_due, created_at, notes",
+        )
+        .eq("company_id", auth.session.companyId)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (status !== "all") {
+        req = req.eq("status", status);
+      }
+      if (q) {
+        const clean = q.replace(/[,%()]/g, " ").trim();
+        if (clean) {
+          req = req.or(`invoice_number.ilike.%${clean}%,customer_name.ilike.%${clean}%,customer_phone.ilike.%${clean}%`);
+        }
+      }
+      const { data, error } = await req;
+      if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ rows: data ?? [] });
+    } catch (err) {
+      return handleApiError(err);
+    }
+  }
+
   const id = request.nextUrl.searchParams.get("id");
   if (!id) return NextResponse.json({ error: "Invoice id is required." }, { status: 400 });
 

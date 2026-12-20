@@ -6,6 +6,7 @@ import {
   Building2,
   CheckCircle2,
   ClipboardList,
+  Download,
   ImagePlus,
   KeyRound,
   Landmark,
@@ -14,6 +15,7 @@ import {
   Mail,
   Percent,
   Plus,
+  Printer,
   Save,
   Settings2,
   ShieldAlert,
@@ -98,13 +100,15 @@ type SettingsForm = {
   printPreferences: PrintForm;
 };
 
-type Tab = "business" | "bank" | "numbering" | "staff" | "audit";
+type Tab = "business" | "bank" | "numbering" | "printer" | "staff" | "backup" | "audit";
 
 const TABS: Array<{ id: Tab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: "business", label: "Business & Tax", icon: Building2 },
-  { id: "bank", label: "Bank, Print & Branding", icon: Landmark },
-  { id: "numbering", label: "Numbering & Stock", icon: Settings2 },
-  { id: "staff", label: "Staff & Access", icon: Users },
+  { id: "business", label: "Company Settings", icon: Building2 },
+  { id: "bank", label: "Bank & Branding", icon: Landmark },
+  { id: "numbering", label: "Invoice & Stock", icon: Settings2 },
+  { id: "printer", label: "Printer Settings", icon: Printer },
+  { id: "staff", label: "User Settings", icon: Users },
+  { id: "backup", label: "Backup", icon: Download },
   { id: "audit", label: "Audit Log", icon: ClipboardList },
 ];
 
@@ -273,7 +277,7 @@ export function SettingsWorkspace({
             carton_factor: Number(form.units.carton_factor) || 120,
           },
           printPreferences: {
-            paper_size: "A4",
+            paper_size: form.printPreferences.paper_size || "A4",
             show_logo: form.printPreferences.show_logo,
             show_bank: form.printPreferences.show_bank,
             show_signature: form.printPreferences.show_signature,
@@ -825,6 +829,111 @@ export function SettingsWorkspace({
               </table>
             </div>
           )}
+        </section>
+      ) : null}
+
+      {tab === "printer" ? (
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Printer Profiles &amp; Page Setup</h2>
+              <p className="mt-0.5 text-[11.5px] text-ink-400">
+                Configure A4 / A5 paper size, printer profile (HP Smart Tank, Canon, Standard), and print visibility.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="btn-outline btn-sm"
+                onClick={() => window.print()}
+              >
+                <Printer className="h-3.5 w-3.5" /> Test Print
+              </button>
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                onClick={() => void saveSettings()}
+                disabled={saving}
+              >
+                {saving ? <Spinner /> : <Save className="h-3.5 w-3.5" />} Save Printer Profile
+              </button>
+            </div>
+          </div>
+          <div className="card-body grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="label">Paper Size</label>
+              <select
+                className="select"
+                value={form.printPreferences.paper_size}
+                onChange={(e) => updatePrint("paper_size", e.target.value)}
+              >
+                <option value="A4">A4 Portrait (210mm × 297mm)</option>
+                <option value="A5">A5 Compact (148mm × 210mm)</option>
+              </select>
+            </div>
+            <div>
+              <label className="label">Default Copies</label>
+              <input
+                type="number"
+                min="1"
+                max="5"
+                className="input"
+                value={form.printPreferences.copies}
+                onChange={(e) => updatePrint("copies", e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="label">Printer Model Preset</label>
+              <select className="select" defaultValue="hp_smart_tank">
+                <option value="hp_smart_tank">HP Smart Tank (8mm margins)</option>
+                <option value="canon_lbp">Canon Pixma / LBP (8mm margins)</option>
+                <option value="standard">Standard Laser / Inkjet (10mm margins)</option>
+              </select>
+            </div>
+            <div className="sm:col-span-3 flex flex-wrap gap-4 pt-2 text-[12.5px]">
+              <label className="inline-flex items-center gap-2">
+                <input type="checkbox" checked={form.printPreferences.show_logo} onChange={(e) => updatePrint("show_logo", e.target.checked)} />
+                Show Company Logo
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input type="checkbox" checked={form.printPreferences.show_bank} onChange={(e) => updatePrint("show_bank", e.target.checked)} />
+                Show Bank Details
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input type="checkbox" checked={form.printPreferences.show_signature} onChange={(e) => updatePrint("show_signature", e.target.checked)} />
+                Show Authorised Signature
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input type="checkbox" checked={form.printPreferences.show_terms} onChange={(e) => updatePrint("show_terms", e.target.checked)} />
+                Show Business Terms
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input type="checkbox" checked={form.printPreferences.show_transport} onChange={(e) => updatePrint("show_transport", e.target.checked)} />
+                Show Transport Details
+              </label>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {tab === "backup" ? (
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Database Backup &amp; Export</h2>
+              <p className="mt-0.5 text-[11.5px] text-ink-400">
+                Download a complete JSON snapshot of your company master data, invoices, payments, and expenses.
+              </p>
+            </div>
+          </div>
+          <div className="card-body space-y-3">
+            <p className="text-[12.5px] text-ink-600">
+              All data is stored in PostgreSQL / Supabase with Row Level Security. Use this export for offline archival or migration verification.
+            </p>
+            <a href="/api/settings/backup" className="btn-primary inline-flex w-fit">
+              <Download className="h-4 w-4" /> Download Full JSON Backup
+            </a>
+          </div>
         </section>
       ) : null}
 

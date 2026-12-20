@@ -146,16 +146,17 @@ export function InvoiceDocument({
           </div>
           <div className="inv-header-right">
             <div className="inv-doc-badge">
-              {invoice.status === "draft" ? "DRAFT INVOICE" : cancelled ? "CANCELLED" : "TAX INVOICE"}
+              {invoice.status === "draft" ? "QUOTATION" : cancelled ? "CANCELLED" : "TAX INVOICE"}
             </div>
             <div className="inv-doc-meta">
               <div>
-                <span>Invoice No:</span> <strong>{invoice.invoice_number ?? "DRAFT"}</strong>
+                <span>{invoice.status === "draft" ? "Quotation No:" : "Invoice No:"}</span>{" "}
+                <strong>{invoice.invoice_number ?? `QTN-${invoice.id.slice(0, 6).toUpperCase()}`}</strong>
               </div>
               <div>
                 <span>Date:</span> <strong>{formatDate(invoice.invoice_date)}</strong>
               </div>
-              <div className="inv-copy-tag">Original for Recipient</div>
+              <div className="inv-copy-tag">{invoice.status === "draft" ? "Quotation / Estimate" : "Original for Recipient"}</div>
             </div>
           </div>
         </div>

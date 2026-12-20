@@ -47,6 +47,7 @@ export async function saveProduct(session: Session, input: ProductInput) {
       colour: input.colour || null,
       hsn_code: input.hsnCode,
       mrp: Number(d(input.mrp).toFixed(2)),
+      purchase_rate: Number(d(input.purchaseRate ?? 0).toFixed(2)),
       wholesale_rate: Number(d(input.wholesaleRate).toFixed(2)),
       gst_rate: Number(d(input.gstRate).toFixed(2)),
       unit: input.unit || "pairs",
@@ -83,6 +84,7 @@ export async function saveProduct(session: Session, input: ProductInput) {
             colour: input.colour || "",
             sku: input.articleNumber,
             mrp: null,
+            purchaseRate: null,
             wholesaleRate: null,
             gstRate: null,
             openingStock: input.openingStock || 0,
@@ -115,6 +117,10 @@ export async function saveProduct(session: Session, input: ProductInput) {
             colour: variant.colour || "",
             sku: variant.sku || null,
             mrp: variant.mrp === null || variant.mrp === undefined ? null : Number(d(variant.mrp).toFixed(2)),
+            purchase_rate:
+              variant.purchaseRate === null || variant.purchaseRate === undefined
+                ? null
+                : Number(d(variant.purchaseRate).toFixed(2)),
             wholesale_rate:
               variant.wholesaleRate === null || variant.wholesaleRate === undefined
                 ? null
@@ -160,6 +166,10 @@ export async function saveProduct(session: Session, input: ProductInput) {
           colour: variant.colour || "",
           sku: variant.sku || null,
           mrp: variant.mrp === null || variant.mrp === undefined ? null : Number(d(variant.mrp).toFixed(2)),
+          purchase_rate:
+            variant.purchaseRate === null || variant.purchaseRate === undefined
+              ? null
+              : Number(d(variant.purchaseRate).toFixed(2)),
           wholesale_rate:
             variant.wholesaleRate === null || variant.wholesaleRate === undefined
               ? null
@@ -280,6 +290,7 @@ export async function saveProduct(session: Session, input: ProductInput) {
             colour: input.colour || "",
             sku: input.articleNumber,
             mrp: null,
+            purchaseRate: null,
             wholesaleRate: null,
             gstRate: null,
             openingStock: input.openingStock || 0,

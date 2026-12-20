@@ -24,7 +24,7 @@ export default async function ProductsPage() {
     const [prodRes, varRes, hsnRes] = await Promise.all([
       supabase
         .from("products")
-        .select("id, name, article_number, brand, category, size_range, colour, hsn_code, mrp, wholesale_rate, gst_rate, unit, low_stock_level, notes, active")
+        .select("id, name, article_number, brand, category, size_range, colour, hsn_code, mrp, purchase_rate, wholesale_rate, gst_rate, unit, low_stock_level, notes, active")
         .eq("company_id", companyId)
         .order("name", { ascending: true })
         .order("article_number", { ascending: true })
@@ -50,7 +50,7 @@ export default async function ProductsPage() {
     [products, variants, hsnRates] = await Promise.all([
       query<ProductDb>(
         `select id, name, article_number, brand, category, size_range, colour, hsn_code,
-                mrp, wholesale_rate, gst_rate, unit, low_stock_level, notes, active
+                mrp, purchase_rate, wholesale_rate, gst_rate, unit, low_stock_level, notes, active
            from products where company_id=$1 order by name asc, article_number asc`,
         [companyId],
       ),

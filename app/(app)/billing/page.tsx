@@ -36,7 +36,7 @@ type TransporterRow = {
 export default async function BillingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ draft?: string }>;
+  searchParams: Promise<{ draft?: string; tab?: string }>;
 }) {
   const session = await getSession();
   if (!session) return null;
@@ -45,11 +45,13 @@ export default async function BillingPage({
 
   let customers: CustomerRow[] = [];
   let transporters: TransporterRow[] = [];
+  let recentSales: any[] = [];
+  let draftsList: any[] = [];
   let nextNumber: Awaited<ReturnType<typeof getNextInvoicePreview>>;
 
   if (isSupabaseConfigured()) {
     const supabase = await createSupabaseServerClient();
-    const [custRes, transRes, nextRes] = await Promise.all([
+    const [custRes, transRes, nextRes, salesRes, draftRes] = await Promise.all([
       supabase
         .from("customers")
         .select("id, name, gstin, phone, email, billing_address, shipping_address, state, state_code, pin_code")
@@ -65,6 +67,20 @@ export default async function BillingPage({
         .order("name", { ascending: true })
         .limit(200),
       getNextInvoicePreview(companyId, session.settings),
+      supabase
+        .from("invoices")
+        .select("id, invoice_number, invoice_date, customer_id, customer_name, customer_phone, customer_gstin, supply_type, payment_type, payment_status, status, subtotal, tax_total, grand_total, amount_received, balance_due, notes")
+        .eq("company_id", companyId)
+        .neq("status", "draft")
+        .order("created_at", { ascending: false })
+        .limit(80),
+      supabase
+        .from("invoices")
+        .select("id, invoice_number, invoice_date, customer_id, customer_name, customer_phone, customer_gstin, supply_type, payment_type, payment_status, status, subtotal, tax_total, grand_total, amount_received, balance_due, notes")
+        .eq("company_id", companyId)
+        .eq("status", "draft")
+        .order("created_at", { ascending: false })
+        .limit(80),
     ]);
     customers = (custRes.data ?? []) as CustomerRow[];
     transporters = (transRes.data ?? []).map((t: any) => ({
@@ -79,6 +95,8 @@ export default async function BillingPage({
         .sort(),
     }));
     nextNumber = nextRes;
+    recentSales = salesRes.data ?? [];
+    draftsList = draftRes.data ?? [];
   } else {
     [customers, transporters, nextNumber] = await Promise.all([
       query<CustomerRow>(
@@ -193,6 +211,9 @@ export default async function BillingPage({
       }))}
       nextNumber={{ formatted: nextNumber.formatted, financialYear: nextNumber.financialYear }}
       draft={draft}
+      initialTab={(search.tab as any) || "sales"}
+      initialSales={recentSales}
+      initialDrafts={draftsList}
     />
   );
 }

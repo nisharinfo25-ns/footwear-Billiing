@@ -29,18 +29,18 @@ export default async function InventoryPage() {
       supabase
         .from("product_variants")
         .select(
-          "id, product_id, size, colour, sku, wholesale_rate, stock_quantity, low_stock_level, active, product:products!inner(name, article_number, unit, wholesale_rate)",
+          "id, product_id, size, colour, sku, purchase_rate, wholesale_rate, stock_quantity, low_stock_level, active, updated_at, product:products!inner(name, article_number, brand, category, size_range, purchase_rate, unit, wholesale_rate)",
         )
         .eq("company_id", companyId)
         .limit(5000),
       supabase
         .from("stock_movements")
         .select(
-          "id, movement_type, quantity, balance_after, notes, reference_type, created_at, creator:profiles!stock_movements_created_by_fkey(full_name), variant:product_variants!inner(size, colour, product:products!inner(article_number, name))",
+          "id, movement_type, quantity, previous_stock, balance_after, notes, reference_type, reference_number, created_at, creator:profiles!stock_movements_created_by_fkey(full_name), variant:product_variants!inner(size, colour, product:products!inner(article_number, name))",
         )
         .eq("company_id", companyId)
         .order("created_at", { ascending: false })
-        .limit(150),
+        .limit(300),
     ]);
 
     variants = (varRes.data ?? [])
@@ -49,14 +49,19 @@ export default async function InventoryPage() {
         product_id: v.product_id,
         name: v.product.name,
         article_number: v.product.article_number,
+        brand: v.product.brand,
+        category: v.product.category,
+        size_range: v.product.size_range,
         size: v.size,
         colour: v.colour,
         sku: v.sku,
         unit: v.product.unit,
+        purchase_rate: String(v.purchase_rate ?? v.product.purchase_rate ?? 0),
         wholesale_rate: String(v.wholesale_rate ?? v.product.wholesale_rate),
         stock_quantity: String(v.stock_quantity),
         low_stock_level: v.low_stock_level === null ? null : String(v.low_stock_level),
         active: v.active,
+        updated_at: v.updated_at,
       }))
       .sort(
         (a: any, b: any) =>
@@ -69,9 +74,11 @@ export default async function InventoryPage() {
       id: m.id,
       movement_type: m.movement_type,
       quantity: String(m.quantity),
+      previous_stock: m.previous_stock === null || m.previous_stock === undefined ? null : String(m.previous_stock),
       balance_after: m.balance_after === null ? null : String(m.balance_after),
       notes: m.notes,
       reference_type: m.reference_type,
+      reference_number: m.reference_number ?? null,
       created_at: m.created_at,
       created_by_name: m.creator?.full_name ?? null,
       article_number: m.variant?.product?.article_number ?? "",

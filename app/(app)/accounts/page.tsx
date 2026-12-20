@@ -49,6 +49,7 @@ export default async function AccountsPage({
 
   let payments: PaymentRow[] = [];
   let expenses: ExpenseRow[] = [];
+  let supplierPayments: Array<{ id: string; amount: string; method: string; paid_at: string; reference: string | null; notes: string | null; supplier_name: string | null }> = [];
   let outstanding: OutstandingInvoice[] = [];
   let customers: AccountCustomer[] = [];
   let stats: { received: string; receipts: number; paid_invoices: number } | null = null;
@@ -87,7 +88,7 @@ export default async function AccountsPage({
     if (from) expAggReq = expAggReq.gte("expense_date", from);
     if (to) expAggReq = expAggReq.lte("expense_date", to);
 
-    const [payRes, expRes, outRes, custRes, payAggRes, expAggRes, invAggRes] = await Promise.all([
+    const [payRes, expRes, outRes, custRes, payAggRes, expAggRes, invAggRes, supPayRes] = await Promise.all([
       payReq,
       expReq,
       supabase
@@ -114,7 +115,32 @@ export default async function AccountsPage({
         .eq("company_id", companyId)
         .eq("status", "issued")
         .limit(5000),
+      (async () => {
+        try {
+          let req = supabase
+            .from("supplier_payments")
+            .select("id, amount, method, paid_at, reference, notes, supplier:suppliers(name)")
+            .eq("company_id", companyId)
+            .order("paid_at", { ascending: false })
+            .limit(300);
+          if (from) req = req.gte("paid_at", from);
+          if (to) req = req.lte("paid_at", to);
+          return await req;
+        } catch {
+          return { data: [] };
+        }
+      })(),
     ]);
+
+    supplierPayments = ((supPayRes as any)?.data ?? []).map((spRow: any) => ({
+      id: spRow.id,
+      amount: String(spRow.amount ?? 0),
+      method: spRow.method ?? "cash",
+      paid_at: spRow.paid_at,
+      reference: spRow.reference ?? null,
+      notes: spRow.notes ?? null,
+      supplier_name: spRow.supplier?.name ?? null,
+    }));
 
     payments = (payRes.data ?? []).map((p: any) => ({
       id: p.id,
@@ -253,6 +279,7 @@ export default async function AccountsPage({
     <AccountsManager
       payments={payments}
       expenses={expenses}
+      supplierPayments={supplierPayments}
       outstanding={outstanding}
       customers={customers}
       from={from}

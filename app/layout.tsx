@@ -5,16 +5,16 @@ import { Toaster } from "@/components/ui/toast";
 
 export const metadata: Metadata = {
   title: {
-    default: "Footwear GST Billing",
-    template: "%s | Footwear GST Billing",
+    default: "Footwear Billing & GST Software",
+    template: "%s | Footwear Billing",
   },
-  description: "Wholesale footwear GST billing, inventory, accounts and demo e-way bill software.",
+  description: "Wholesale & retail footwear billing, GST invoicing, purchase, inventory and credit ledger software.",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0b0b0d",
+  themeColor: "#081A38",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

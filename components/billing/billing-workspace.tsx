@@ -26,6 +26,12 @@ import { INDIAN_STATES, PAYMENT_METHODS, TRANSPORT_MODES } from "@/lib/constants
 import { todayIST } from "@/lib/dates";
 import { calculateInvoiceTotals, calculateLine, d, inr, numberToIndianWords, plainINR } from "@/lib/money";
 import type { ProductSearchRow } from "@/lib/types";
+import {
+  BillHistoryTab,
+  DraftsQuotationsTab,
+  GstInvoiceTab,
+  type BillingListRow,
+} from "@/components/billing/billing-tabs";
 
 type CustomerOption = {
   id: string;
@@ -179,6 +185,9 @@ export function BillingWorkspace({
   transporters,
   nextNumber,
   draft,
+  initialTab = "sales",
+  initialSales = [],
+  initialDrafts = [],
 }: {
   companyName: string;
   companyStateCode: string;
@@ -193,8 +202,14 @@ export function BillingWorkspace({
   transporters: TransporterOption[];
   nextNumber: { formatted: string; financialYear: string };
   draft: BillingInitialDraft | null;
+  initialTab?: "sales" | "gst" | "drafts" | "history";
+  initialSales?: BillingListRow[];
+  initialDrafts?: BillingListRow[];
 }) {
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState<"sales" | "gst" | "drafts" | "history">(
+    draft ? "sales" : initialTab,
+  );
   const unitOptions = Array.from(new Set(["pairs", units.box || "box", units.carton || "carton"]));
 
   const [invoiceDate, setInvoiceDate] = useState(draft?.invoiceDate ?? todayIST());
@@ -217,7 +232,6 @@ export function BillingWorkspace({
     draft?.additionalChargesLabel ?? "Freight / Other Charges",
   );
   const [notes, setNotes] = useState(draft?.notes ?? "");
-  const [ewayPlan, setEwayPlan] = useState(draft?.ewayPlan ?? "not_required");
   const [transport, setTransport] = useState<TransportForm>(draft?.transport ?? emptyTransport);
   const [transportOpen, setTransportOpen] = useState(false);
 
@@ -229,6 +243,8 @@ export function BillingWorkspace({
   const [activeResult, setActiveResult] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const productInputRef = useRef<HTMLInputElement>(null);
+  const customerInputRef = useRef<HTMLInputElement>(null);
+  const amountReceivedRef = useRef<HTMLInputElement>(null);
   const catalogRef = useRef<ProductSearchRow[]>([]);
   const searchCacheRef = useRef<Map<string, ProductSearchRow[]>>(new Map());
   const searchReqIdRef = useRef(0);
@@ -541,7 +557,7 @@ export function BillingWorkspace({
       additionalCharges: Number(additionalCharges) || 0,
       additionalChargesLabel,
       notes,
-      ewayPlan,
+      ewayPlan: "not_required",
       transport: {
         transporterId: transport.transporterId || null,
         transporterName: transport.transporterName,
@@ -577,9 +593,29 @@ export function BillingWorkspace({
     };
   }
 
+  function clearBill() {
+    setDraftId(null);
+    setCustomer(emptyCustomer(companyStateName, companyStateCode));
+    setCustomerQuery("");
+    setLines([]);
+    setPaymentType("cash");
+    setAmountReceived("0");
+    setReceivedTouched(false);
+    setAdditionalCharges("0");
+    setNotes("");
+    setTransport(emptyTransport);
+    setProductQuery("");
+    try {
+      window.sessionStorage.removeItem(recoveryKey);
+    } catch {
+      /* ignore */
+    }
+    focusAndSelect(productInputRef.current);
+  }
+
   async function save(status: "draft" | "issued", printAfter = false) {
     if (!customer.name.trim()) {
-      toast("Enter or select a customer name.", "error");
+      toast("Enter or select a customer name (or click Walk-in).", "error");
       return;
     }
     if (!lines.length) {
@@ -590,9 +626,15 @@ export function BillingWorkspace({
       toast("Every line must have a quantity greater than zero.", "error");
       return;
     }
-    if (status === "issued" && ewayPlan === "now" && !transport.transporterName.trim()) {
-      toast("Enter transport details to mark the demo E-Way Bill as ready.", "error");
-      setTransportOpen(true);
+    if (
+      status === "issued" &&
+      d(totals.grandTotal).minus(d(amountReceived)).greaterThan(0.01) &&
+      customer.name.trim().toLowerCase() === "walk-in customer" &&
+      !customer.phone.trim() &&
+      !customer.id
+    ) {
+      toast("Credit or partial-payment sales require an identified customer (name & phone or saved customer).", "error");
+      customerInputRef.current?.focus();
       return;
     }
     setBusy(status);
@@ -605,10 +647,14 @@ export function BillingWorkspace({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Could not save the invoice.");
       if (status === "draft") {
-        toast(data.duplicate ? "Draft already saved." : "Draft saved.");
+        toast(data.duplicate ? "Quotation / Draft already saved." : "Quotation / Draft saved.");
         setDraftId(data.id);
-        router.replace(`/billing?draft=${data.id}`);
-        router.refresh();
+        if (printAfter) {
+          router.push(`/invoices/${data.id}?print=1`);
+        } else {
+          router.replace(`/billing?draft=${data.id}`);
+          router.refresh();
+        }
         return;
       }
       toast(`Invoice ${data.invoiceNumber ?? ""} issued.`);
@@ -651,48 +697,132 @@ export function BillingWorkspace({
   const received = d(amountReceived);
   const balance = d(totals.grandTotal).minus(received);
 
+  useEffect(() => {
+    function onGlobalKeyDown(e: KeyboardEvent) {
+      if (e.key === "F2") {
+        e.preventDefault();
+        setActiveTab("sales");
+        clearBill();
+      } else if (e.key === "F3") {
+        e.preventDefault();
+        setActiveTab("sales");
+        focusAndSelect(productInputRef.current);
+      } else if (e.key === "F4") {
+        e.preventDefault();
+        setActiveTab("sales");
+        focusAndSelect(customerInputRef.current);
+      } else if (e.key === "F6") {
+        e.preventDefault();
+        setActiveTab("drafts");
+      } else if (e.key === "F7") {
+        e.preventDefault();
+        if (activeTab === "sales") void save("draft", true);
+      } else if (e.key === "F8") {
+        e.preventDefault();
+        setActiveTab("sales");
+        focusAndSelect(amountReceivedRef.current);
+      } else if (e.key === "F9") {
+        e.preventDefault();
+        if (activeTab === "sales") void save("issued");
+      } else if (e.key === "F10") {
+        e.preventDefault();
+        if (activeTab === "sales") void save("issued", true);
+      } else if (e.key === "Escape") {
+        setSearchOpen(false);
+        setCustomerOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  });
+
   return (
     <div className="page-wrap">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="page-title">New Billing</h1>
-            {draftId ? <span className="badge border-amber-300 bg-amber-50 text-amber-800">Draft</span> : null}
+            <h1 className="page-title">Billing</h1>
+            {draftId ? <span className="badge border-amber-300 bg-amber-50 text-amber-800">Draft / Quotation</span> : null}
           </div>
           <p className="page-subtitle">
-            {companyName} · GST invoice with automatic CGST/SGST or IGST calculation
+            {companyName} · Keyboard-first: F2 New · F3 Product · F4 Customer · F7 Quotation PDF · F9 Complete · F10 Print
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href="/invoices" className="btn-outline btn-sm">
-            <ReceiptText className="h-3.5 w-3.5" /> History
-          </Link>
-          <button
-            type="button"
-            className="btn-outline btn-sm"
-            onClick={() => save("draft")}
-            disabled={busy !== null}
-          >
-            {busy === "draft" ? <Spinner /> : <Save className="h-3.5 w-3.5" />} Save Draft
-          </button>
-          <button
-            type="button"
-            className="btn-dark btn-sm"
-            onClick={() => save("issued", true)}
-            disabled={busy !== null}
-          >
-            {busy === "issued" ? <Spinner /> : <Printer className="h-3.5 w-3.5" />} Save &amp; Print
-          </button>
-          <button
-            type="button"
-            className="btn-primary btn-sm"
-            onClick={() => save("issued")}
-            disabled={busy !== null}
-          >
-            {busy === "issued" ? <Spinner /> : <CheckCircle2 className="h-3.5 w-3.5" />} Issue Invoice
-          </button>
-        </div>
+        {activeTab === "sales" ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn-outline btn-sm" onClick={clearBill} disabled={busy !== null}>
+              Clear Bill (F2)
+            </button>
+            <button
+              type="button"
+              className="btn-outline btn-sm"
+              onClick={() => save("draft")}
+              disabled={busy !== null}
+            >
+              {busy === "draft" ? <Spinner /> : <Save className="h-3.5 w-3.5" />} Save Draft
+            </button>
+            <button
+              type="button"
+              className="btn-outline btn-sm"
+              onClick={() => save("draft", true)}
+              disabled={busy !== null}
+            >
+              <Printer className="h-3.5 w-3.5" /> Quotation PDF (F7)
+            </button>
+            <button
+              type="button"
+              className="btn-dark btn-sm"
+              onClick={() => save("issued", true)}
+              disabled={busy !== null}
+            >
+              {busy === "issued" ? <Spinner /> : <Printer className="h-3.5 w-3.5" />} Save &amp; Print (F10)
+            </button>
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              onClick={() => save("issued")}
+              disabled={busy !== null}
+            >
+              {busy === "issued" ? <Spinner /> : <CheckCircle2 className="h-3.5 w-3.5" />} Complete Sale (F9)
+            </button>
+          </div>
+        ) : null}
       </div>
+
+      <div className="mb-4 flex flex-wrap gap-1.5 border-b border-ink-200 pb-2">
+        {[
+          { id: "sales" as const, label: "1. Sales Bill" },
+          { id: "gst" as const, label: "2. GST Invoice" },
+          { id: "drafts" as const, label: "3. Drafts & Quotations" },
+          { id: "history" as const, label: "4. Bill History" },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`rounded-md px-3.5 py-1.5 text-[12.5px] font-semibold transition ${
+              activeTab === tab.id
+                ? "bg-[#155EEF] text-white shadow-sm"
+                : "bg-white text-ink-600 border border-ink-200 hover:bg-ink-50"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "gst" ? <GstInvoiceTab initialSales={initialSales} /> : null}
+      {activeTab === "drafts" ? (
+        <DraftsQuotationsTab
+          initialDrafts={initialDrafts}
+          onEditDraft={(id) => {
+            router.push(`/billing?draft=${id}`);
+          }}
+        />
+      ) : null}
+      {activeTab === "history" ? <BillHistoryTab initialBills={initialSales} /> : null}
+      {activeTab === "sales" ? (
+        <>
 
       {!companyConfigured && !isDemo ? (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-[12.5px] text-amber-900">
@@ -716,17 +846,34 @@ export function BillingWorkspace({
                 <UserPlus className="h-4 w-4 text-gold-700" />
                 <h2 className="card-title">Customer &amp; invoice details</h2>
               </div>
-              <button type="button" className="btn-outline btn-xs" onClick={() => setNewCustomerOpen(true)}>
-                <Plus className="h-3 w-3" /> New customer
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="btn-outline btn-xs"
+                  onClick={() => {
+                    setCustomer({
+                      ...emptyCustomer(companyStateName, companyStateCode),
+                      name: "Walk-in Customer",
+                    });
+                    setCustomerQuery("Walk-in Customer");
+                    setCustomerOpen(false);
+                  }}
+                >
+                  Walk-in
+                </button>
+                <button type="button" className="btn-outline btn-xs" onClick={() => setNewCustomerOpen(true)}>
+                  <Plus className="h-3 w-3" /> New customer
+                </button>
+              </div>
             </div>
             <div className="card-body">
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <div className="md:col-span-2" ref={customerBoxRef}>
-                  <label className="label">Find customer</label>
+                  <label className="label">Find customer (F4)</label>
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
                     <input
+                      ref={customerInputRef}
                       className="input pl-8"
                       placeholder="Search by name, phone or GSTIN, or type a new name"
                       value={customerQuery || customer.name}
@@ -1282,21 +1429,13 @@ export function BillingWorkspace({
                         maxLength={6}
                         value={transport.destinationPinCode}
                         onChange={(event) =>
-                          setTransport({ ...transport, destinationPinCode: event.target.value.replace(/\D/g, "") })
-                        }
-                      />
-                    </div>
+                        setTransport({ ...transport, destinationPinCode: event.target.value.replace(/\D/g, "") })
+                      }
+                    />
                   </div>
-                  <div>
-                    <label className="label">E-Way plan</label>
-                    <select className="select max-w-md" value={ewayPlan} onChange={(event) => setEwayPlan(event.target.value)}>
-                      <option value="not_required">E-Way Bill not required</option>
-                      <option value="later">Transport details pending — generate later</option>
-                      <option value="now">Transport ready — generate demo E-Way Bill after issue</option>
-                    </select>
-                  </div>
-                </>
-              ) : (
+                </div>
+              </>
+            ) : (
                 <div className="flex flex-wrap items-center gap-3 text-[12px] text-ink-500">
                   <span>
                     {transport.transporterName
@@ -1405,6 +1544,7 @@ export function BillingWorkspace({
                   </button>
                 </div>
                 <input
+                  ref={amountReceivedRef}
                   type="number"
                   min="0"
                   step="0.01"
@@ -1466,14 +1606,12 @@ export function BillingWorkspace({
                 <span>Financial year</span>
                 <span className="font-semibold text-ink-800">{nextNumber.financialYear}</span>
               </div>
-              <div className="flex items-center justify-between">
-                <span>E-Way mode</span>
-                <span className="badge border-amber-200 bg-amber-50 text-amber-800">Demo only</span>
-              </div>
             </div>
           </section>
         </aside>
       </div>
+        </>
+      ) : null}
 
       <NewCustomerModal
         open={newCustomerOpen}

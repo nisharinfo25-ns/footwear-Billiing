@@ -6,19 +6,16 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
   Boxes,
+  Building2,
+  ChevronLeft,
   ChevronRight,
-  CreditCard,
   FilePlus2,
-  FileText,
   Landmark,
   LayoutDashboard,
   LogOut,
   Menu,
-  Package,
-  PackageSearch,
-  ReceiptText,
   Settings,
-  Truck,
+  ShoppingBag,
   Users,
   Wallet,
   X,
@@ -27,39 +24,21 @@ import { BrandMark } from "@/components/brand";
 import { cn } from "@/lib/cn";
 import type { Role } from "@/lib/types";
 
-const NAV_GROUPS: Array<{
+const NAV_ITEMS: Array<{
+  href: string;
   label: string;
-  items: Array<{ href: string; label: string; icon: React.ComponentType<{ className?: string }>; badge?: "eway"; admin?: boolean }>;
+  icon: React.ComponentType<{ className?: string }>;
+  admin?: boolean;
 }> = [
-  {
-    label: "Billing",
-    items: [
-      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/billing", label: "New Billing", icon: FilePlus2 },
-      { href: "/invoices", label: "Invoice History", icon: ReceiptText },
-      { href: "/eway", label: "E-Way Bill", icon: Truck, badge: "eway" },
-    ],
-  },
-  {
-    label: "Masters",
-    items: [
-      { href: "/products", label: "Products", icon: Package },
-      { href: "/customers", label: "Customers", icon: Users },
-      { href: "/transporters", label: "Transporters", icon: Truck },
-    ],
-  },
-  {
-    label: "Operations",
-    items: [
-      { href: "/inventory", label: "Inventory", icon: Boxes },
-      { href: "/accounts", label: "Accounts", icon: Wallet },
-      { href: "/reports", label: "Reports", icon: BarChart3 },
-    ],
-  },
-  {
-    label: "System",
-    items: [{ href: "/settings", label: "Settings", icon: Settings, admin: true }],
-  },
+  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/billing", label: "Billing", icon: FilePlus2 },
+  { href: "/purchases", label: "Purchase", icon: ShoppingBag },
+  { href: "/inventory", label: "Inventory", icon: Boxes },
+  { href: "/customers", label: "Customers", icon: Users },
+  { href: "/suppliers", label: "Suppliers", icon: Building2 },
+  { href: "/accounts", label: "Accounts", icon: Wallet },
+  { href: "/reports", label: "Reports", icon: BarChart3 },
+  { href: "/settings", label: "Settings", icon: Settings, admin: true },
 ];
 
 export function AppShell({
@@ -70,7 +49,6 @@ export function AppShell({
   companyName,
   logoUrl,
   gstin,
-  pendingEway,
 }: {
   children: ReactNode;
   userName: string;
@@ -79,11 +57,12 @@ export function AppShell({
   companyName: string;
   logoUrl: string | null;
   gstin: string | null;
-  pendingEway: number;
+  pendingEway?: number;
 }) {
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
@@ -91,13 +70,13 @@ export function AppShell({
   }, [pathname]);
 
   useEffect(() => {
-    for (const href of ["/dashboard", "/billing", "/invoices", "/products", "/customers", "/eway"]) {
-      router.prefetch(href);
+    for (const item of NAV_ITEMS) {
+      router.prefetch(item.href);
     }
   }, [router]);
 
-  const allItems = NAV_GROUPS.flatMap((g) => g.items);
-  const current = allItems.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
+  const visibleItems = NAV_ITEMS.filter((item) => !item.admin || role === "admin");
+  const current = visibleItems.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
 
   async function logout() {
     setSigningOut(true);
@@ -109,10 +88,10 @@ export function AppShell({
   }
 
   return (
-    <div className="min-h-screen bg-[#f2f3f5]">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#101828]">
       {open ? (
         <button
-          className="fixed inset-0 z-40 bg-ink-950/50 lg:hidden"
+          className="fixed inset-0 z-40 bg-[#081A38]/50 lg:hidden"
           onClick={() => setOpen(false)}
           aria-label="Close navigation"
         />
@@ -120,85 +99,93 @@ export function AppShell({
 
       <aside
         className={cn(
-          "app-sidebar fixed inset-y-0 left-0 z-50 flex w-[248px] flex-col bg-ink-950 text-white transition-transform duration-150 lg:translate-x-0",
+          "app-sidebar fixed inset-y-0 left-0 z-50 flex flex-col bg-[#081A38] text-white transition-all duration-150 lg:translate-x-0",
+          collapsed ? "w-[68px]" : "w-[236px]",
           open ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        <div className="flex h-[66px] items-center justify-between border-b border-white/10 px-4">
-          <Link href="/dashboard" className="min-w-0">
-            <BrandMark name={companyName} logoUrl={logoUrl} dark compact />
-          </Link>
-          <button className="rounded p-1.5 text-ink-400 hover:bg-white/10 lg:hidden" onClick={() => setOpen(false)}>
+        <div className="flex h-[60px] items-center justify-between border-b border-white/10 px-3">
+          {!collapsed ? (
+            <Link href="/dashboard" className="min-w-0 flex-1">
+              <BrandMark name={companyName} logoUrl={logoUrl} dark compact />
+            </Link>
+          ) : (
+            <Link href="/dashboard" className="mx-auto flex h-9 w-9 items-center justify-center rounded-md bg-[#155EEF] text-xs font-bold text-white">
+              {companyName.slice(0, 2).toUpperCase()}
+            </Link>
+          )}
+          <button
+            type="button"
+            className="hidden rounded p-1 text-slate-300 hover:bg-white/10 lg:inline-flex"
+            onClick={() => setCollapsed((v) => !v)}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          </button>
+          <button className="rounded p-1.5 text-slate-300 hover:bg-white/10 lg:hidden" onClick={() => setOpen(false)}>
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="border-b border-white/10 px-4 py-3">
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-ink-500">Business</div>
-          <div className="mt-1 truncate text-[12.5px] font-semibold text-ink-200">{companyName}</div>
-          <div className="mt-0.5 text-[10.5px] text-ink-500">{gstin ? `GSTIN ${gstin}` : "GSTIN not configured"}</div>
-        </div>
+        {!collapsed ? (
+          <div className="border-b border-white/10 px-3.5 py-2.5">
+            <div className="truncate text-[12px] font-semibold text-slate-100">{companyName}</div>
+            <div className="mt-0.5 text-[10.5px] text-slate-400">{gstin ? `GSTIN: ${gstin}` : "GSTIN not configured"}</div>
+          </div>
+        ) : null}
 
-        <nav className="flex-1 overflow-y-auto px-2.5 py-3">
-          {NAV_GROUPS.map((group) => {
-            const items = group.items.filter((item) => !item.admin || role === "admin");
-            if (!items.length) return null;
+        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
+          {visibleItems.map((item) => {
+            const Icon = item.icon;
+            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
-              <div key={group.label} className="mb-1.5">
-                <div className="section-label">{group.label}</div>
-                <div className="space-y-0.5">
-                  {items.map((item) => {
-                    const Icon = item.icon;
-                    const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-                    return (
-                      <Link
-                        key={item.href}
-                        href={item.href}
-                        className={cn("nav-link", active && "nav-link-active")}
-                      >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        <span className="flex-1">{item.label}</span>
-                        {item.badge === "eway" && pendingEway > 0 ? (
-                          <span className="rounded-full bg-gold-500 px-1.5 py-0.5 text-[9.5px] font-bold text-ink-950">
-                            {pendingEway}
-                          </span>
-                        ) : null}
-                        {active ? <ChevronRight className="h-3.5 w-3.5 text-gold-400/70" /> : null}
-                      </Link>
-                    );
-                  })}
-                </div>
-              </div>
+              <Link
+                key={item.href}
+                href={item.href}
+                title={collapsed ? item.label : undefined}
+                className={cn(
+                  "flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] font-medium transition-colors",
+                  active
+                    ? "bg-[#155EEF] text-white shadow-sm"
+                    : "text-slate-300 hover:bg-white/10 hover:text-white",
+                  collapsed && "justify-center px-0",
+                )}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {!collapsed ? <span className="flex-1 truncate">{item.label}</span> : null}
+              </Link>
             );
           })}
         </nav>
 
-        <div className="border-t border-white/10 p-3">
-          <div className="flex items-center gap-2.5 rounded-md bg-white/[0.04] px-2.5 py-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gold-500 text-[12px] font-bold text-ink-950">
+        <div className="border-t border-white/10 p-2.5">
+          <div className={cn("flex items-center gap-2 rounded-md bg-white/[0.06] px-2 py-1.5", collapsed && "justify-center")}>
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#155EEF] text-[11px] font-bold text-white">
               {userName.slice(0, 1).toUpperCase()}
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[12px] font-semibold text-white">{userName}</div>
-              <div className="truncate text-[10px] text-ink-400">
-                {role === "admin" ? "Administrator" : "Billing Staff"}
-              </div>
-            </div>
-            <button
-              onClick={logout}
-              disabled={signingOut}
-              className="rounded p-1.5 text-ink-400 hover:bg-white/10 hover:text-white"
-              title="Sign out"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
+            {!collapsed ? (
+              <>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[12px] font-semibold text-white">{userName}</div>
+                  <div className="truncate text-[10px] text-slate-400">{role === "admin" ? "Administrator" : "Staff"}</div>
+                </div>
+                <button
+                  onClick={logout}
+                  disabled={signingOut}
+                  className="rounded p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+                  title="Sign out"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              </>
+            ) : null}
           </div>
-          <div className="mt-2 truncate px-1 text-[9.5px] text-ink-600">{email}</div>
+          {!collapsed ? <div className="mt-1.5 truncate px-1 text-[9.5px] text-slate-400">{email}</div> : null}
         </div>
       </aside>
 
-      <div className="app-main-wrap min-h-screen lg:pl-[248px]">
-        <header className="app-topbar sticky top-0 z-30 flex h-[66px] items-center gap-3 border-b border-ink-200 bg-white/95 px-4 backdrop-blur sm:px-6">
+      <div className={cn("app-main-wrap min-h-screen transition-all duration-150", collapsed ? "lg:pl-[68px]" : "lg:pl-[236px]")}>
+        <header className="app-topbar sticky top-0 z-30 flex h-[60px] items-center gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6">
           <button
             className="btn-ghost -ml-1 p-2 lg:hidden"
             onClick={() => setOpen(true)}
@@ -208,21 +195,20 @@ export function AppShell({
           </button>
 
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="hidden text-[12px] text-ink-400 sm:inline">Workspace</span>
-            <span className="hidden text-ink-300 sm:inline">/</span>
-            <span className="truncate text-[13.5px] font-semibold text-ink-800">
-              {current?.label ?? "Billing"}
+            <span className="hidden text-[12px] text-slate-400 sm:inline">{companyName}</span>
+            <span className="hidden text-slate-300 sm:inline">/</span>
+            <span className="truncate text-[13.5px] font-semibold text-[#101828]">
+              {current?.label ?? "Dashboard"}
             </span>
           </div>
 
-          <div className="hidden items-center gap-2 text-[11px] text-ink-500 md:flex">
-            <Landmark className="h-3.5 w-3.5 text-gold-600" />
-            {role === "admin" ? "Admin access" : "Staff access"}
+          <div className="hidden items-center gap-1.5 text-[11px] text-slate-500 md:flex">
+            <Landmark className="h-3.5 w-3.5 text-[#155EEF]" />
+            {role === "admin" ? "Admin" : "Staff"}
           </div>
           <Link href="/billing" className="btn-primary btn-sm">
             <FilePlus2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">New Billing</span>
-            <span className="sm:hidden">Bill</span>
+            <span>New Sales Bill</span>
           </Link>
         </header>
 
