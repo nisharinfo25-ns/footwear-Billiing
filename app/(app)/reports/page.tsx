@@ -53,6 +53,10 @@ export default async function ReportsPage({
     expensesTotal: string;
     cogsTotal: string;
     grossProfit: string;
+    manualStockPairs?: number;
+    openingStockPairs?: number;
+    purchaseStockInPairs?: number;
+    adjustmentPairs?: number;
     movements: Array<{ date: string; article: string; product: string; type: string; qty: number; ref: string }>;
   } = {
     purchaseCount: 0,
@@ -109,10 +113,10 @@ export default async function ReportsPage({
         try {
           let req = supabase
             .from("stock_movements")
-            .select("created_at, movement_type, quantity_delta, reference_number, variant:product_variants(product:products(name, article_number))")
+            .select("created_at, movement_type, quantity, reference_number, variant:product_variants(product:products(name, article_number))")
             .eq("company_id", companyId)
             .order("created_at", { ascending: false })
-            .limit(100);
+            .limit(300);
           if (from) req = req.gte("created_at", `${from}T00:00:00`);
           if (to) req = req.lte("created_at", `${to}T23:59:59`);
           return await req;
@@ -122,19 +126,23 @@ export default async function ReportsPage({
       })(),
     ]);
 
-    const purRows = ((purRes as any)?.data ?? []) as Array<{ net_amount: number; balance_due: number }>;
+    const purRows = ((purRes as any)?.data ?? []) as Array<{ grand_total?: number; net_amount?: number; balance_due: number }>;
     const collectionsTotal = (payRes.data ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0);
     const expensesTotal = (expRes.data ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0);
-    const purchaseTotal = purRows.reduce((s, r) => s + Number(r.net_amount ?? 0), 0);
+    const purchaseTotal = purRows.reduce((s, r) => s + Number(r.grand_total ?? r.net_amount ?? 0), 0);
     const purchaseDue = purRows.reduce((s, r) => s + Number(r.balance_due ?? 0), 0);
     const movList = ((movRes as any)?.data ?? []).map((m: any) => ({
       date: String(m.created_at ?? "").slice(0, 10),
       article: m.variant?.product?.article_number ?? "-",
       product: m.variant?.product?.name ?? "-",
       type: m.movement_type ?? "-",
-      qty: Number(m.quantity_delta ?? 0),
+      qty: Number(m.quantity ?? 0),
       ref: m.reference_number ?? "-",
     }));
+    const manualStockPairs = movList.filter((m: any) => m.type === "manual_stock_entry").reduce((s: number, m: any) => s + m.qty, 0);
+    const openingStockPairs = movList.filter((m: any) => m.type === "opening").reduce((s: number, m: any) => s + m.qty, 0);
+    const purchaseStockInPairs = movList.filter((m: any) => m.type === "purchase").reduce((s: number, m: any) => s + m.qty, 0);
+    const adjustmentPairs = movList.filter((m: any) => m.type === "adjustment" || m.type === "reversal").reduce((s: number, m: any) => s + m.qty, 0);
     extras = {
       purchaseCount: purRows.length,
       purchaseTotal: purchaseTotal.toFixed(2),
@@ -143,6 +151,10 @@ export default async function ReportsPage({
       expensesTotal: expensesTotal.toFixed(2),
       cogsTotal: "0",
       grossProfit: "0",
+      manualStockPairs,
+      openingStockPairs,
+      purchaseStockInPairs,
+      adjustmentPairs,
       movements: movList,
     };
 

@@ -22,10 +22,11 @@ export default async function InventoryPage() {
 
   let variants: VariantDb[] = [];
   let movements: MovementDb[] = [];
+  let stockEntries: any[] = [];
 
   if (isSupabaseConfigured()) {
     const supabase = await createSupabaseServerClient();
-    const [varRes, movRes] = await Promise.all([
+    const [varRes, movRes, entryRes] = await Promise.all([
       supabase
         .from("product_variants")
         .select(
@@ -41,7 +42,21 @@ export default async function InventoryPage() {
         .eq("company_id", companyId)
         .order("created_at", { ascending: false })
         .limit(300),
+      (async () => {
+        try {
+          return await supabase
+            .from("stock_entries")
+            .select("*, items:stock_entry_items(id, article_number, product_name, colour, size, quantity, purchase_rate, sales_rate, mrp)")
+            .eq("company_id", companyId)
+            .order("entry_date", { ascending: false })
+            .order("created_at", { ascending: false })
+            .limit(150);
+        } catch {
+          return { data: [] };
+        }
+      })(),
     ]);
+    stockEntries = (entryRes as any)?.data ?? [];
 
     variants = (varRes.data ?? [])
       .map((v: any) => ({
@@ -118,6 +133,7 @@ export default async function InventoryPage() {
     <InventoryManager
       variants={variants}
       movements={movements}
+      stockEntries={stockEntries}
       isAdmin={session.user.role === "admin"}
       defaultThreshold={Number(session.settings.low_stock_threshold ?? 6) || 6}
     />

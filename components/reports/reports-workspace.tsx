@@ -112,6 +112,10 @@ export function ReportsWorkspace({
     expensesTotal: string;
     cogsTotal: string;
     grossProfit: string;
+    manualStockPairs?: number;
+    openingStockPairs?: number;
+    purchaseStockInPairs?: number;
+    adjustmentPairs?: number;
     movements: Array<{ date: string; article: string; product: string; type: string; qty: number; ref: string }>;
   };
   from: string;
@@ -567,6 +571,26 @@ export function ReportsWorkspace({
                     <td><strong>{inr(extras.purchaseDue)}</strong></td>
                     <td><strong>{inr(extras.collectionsTotal)}</strong></td>
                     <td><strong>{inr(extras.expensesTotal)}</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <h2 style={{ fontSize: "10pt", margin: "5mm 0 1.5mm" }}>Stock Inward Breakdown (Purchase vs Manual vs Opening)</h2>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Purchase Stock In (Pairs)</th>
+                    <th>Manual Stock Entry (Pairs)</th>
+                    <th>Opening Stock (Pairs)</th>
+                    <th>Adjustments / Reversals</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>{(extras.purchaseStockInPairs ?? 0).toLocaleString("en-IN")}</strong></td>
+                    <td><strong>{(extras.manualStockPairs ?? 0).toLocaleString("en-IN")}</strong></td>
+                    <td><strong>{(extras.openingStockPairs ?? 0).toLocaleString("en-IN")}</strong></td>
+                    <td><strong>{(extras.adjustmentPairs ?? 0).toLocaleString("en-IN")}</strong></td>
                   </tr>
                 </tbody>
               </table>

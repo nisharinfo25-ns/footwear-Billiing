@@ -9,6 +9,7 @@ import {
   Download,
   History,
   PackageSearch,
+  Plus,
   Search,
   SlidersHorizontal,
 } from "lucide-react";
@@ -19,6 +20,7 @@ import { toast } from "@/components/ui/toast";
 import { formatDate, todayIST } from "@/lib/dates";
 import { inr, num } from "@/lib/money";
 import { downloadPdf } from "@/lib/pdf";
+import { ManualStockEntryWorkspace, type StockEntryRecord } from "@/components/inventory/manual-stock-entry";
 
 export type InventoryVariant = {
   id: string;
@@ -77,16 +79,18 @@ type GroupedArticle = {
 export function InventoryManager({
   variants,
   movements,
+  stockEntries = [],
   isAdmin,
   defaultThreshold,
 }: {
   variants: InventoryVariant[];
   movements: MovementRow[];
+  stockEntries?: StockEntryRecord[];
   isAdmin: boolean;
   defaultThreshold: number;
 }) {
   const router = useRouter();
-  const [tab, setTab] = useState<"stock" | "movements">("stock");
+  const [tab, setTab] = useState<"stock" | "manual" | "movements">("stock");
   const [query, setQuery] = useState("");
   const [catFilter, setCatFilter] = useState("all");
   const [stockFilter, setStockFilter] = useState("all");
@@ -267,6 +271,13 @@ export function InventoryManager({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            className="btn-primary btn-sm"
+            onClick={() => setTab("manual")}
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Stock (Manual)
+          </button>
+          <button
+            type="button"
             className="btn-outline btn-sm"
             onClick={() => void downloadPdf("inventory-stock-table", `available-stock-${todayIST()}.pdf`)}
           >
@@ -278,6 +289,9 @@ export function InventoryManager({
           <div className="flex items-center gap-1 rounded-lg border border-ink-200 bg-white p-1">
             <button className={`btn-sm rounded-md ${tab === "stock" ? "btn-dark" : "btn-ghost"}`} onClick={() => setTab("stock")}>
               <Boxes className="h-3.5 w-3.5" /> Stock ({grouped.length})
+            </button>
+            <button className={`btn-sm rounded-md ${tab === "manual" ? "btn-dark" : "btn-ghost"}`} onClick={() => setTab("manual")}>
+              <Plus className="h-3.5 w-3.5" /> Manual Entry ({stockEntries.length})
             </button>
             <button className={`btn-sm rounded-md ${tab === "movements" ? "btn-dark" : "btn-ghost"}`} onClick={() => setTab("movements")}>
               <History className="h-3.5 w-3.5" /> Movements ({movements.length})
@@ -295,6 +309,14 @@ export function InventoryManager({
         <div className="stat-card"><div className="stat-label">Today Stock In</div><div className="stat-value text-emerald-700">+{stats.todayIn}</div></div>
         <div className="stat-card"><div className="stat-label">Today Stock Out</div><div className="stat-value text-red-700">-{stats.todayOut}</div></div>
       </div>
+
+      {tab === "manual" ? (
+        <ManualStockEntryWorkspace
+          variants={variants}
+          entries={stockEntries}
+          onSaved={() => setTab("stock")}
+        />
+      ) : null}
 
       {tab === "stock" ? (
         <>
@@ -398,7 +420,9 @@ export function InventoryManager({
             )}
           </section>
         </>
-      ) : (
+      ) : null}
+
+      {tab === "movements" ? (
         <section className="card">
           {movements.length === 0 ? (
             <EmptyState icon={<History className="h-5 w-5" />} title="No stock movements recorded" description="Opening stock, purchases, sales, and adjustments appear here." />
@@ -442,7 +466,7 @@ export function InventoryManager({
             </div>
           )}
         </section>
-      )}
+      ) : null}
 
       <Modal
         open={open}
