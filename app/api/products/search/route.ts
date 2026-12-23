@@ -50,7 +50,6 @@ export async function GET(request: NextRequest) {
           )
           .eq("company_id", companyId)
           .eq("active", true)
-          .eq("products.active", true)
           .limit(150);
         if (error) throw new Error(error.message);
         for (const v of data ?? []) addVariant(v, (v as any).product);
@@ -78,7 +77,6 @@ export async function GET(request: NextRequest) {
               )
               .eq("company_id", companyId)
               .eq("active", true)
-              .eq("products.active", true)
               .or(`sku.ilike.%${clean}%,size.ilike.%${clean}%,colour.ilike.%${clean}%`)
               .limit(40),
           ]);

@@ -403,9 +403,18 @@ export function BillingWorkspace({
       return;
     }
 
-    // 3. Debounced remote search with AbortController & sequence guard
+    // 3. Debounced remote search with AbortController, 8s timeout & sequence guard
     const controller = new AbortController();
     setSearching(true);
+    const timeoutId = window.setTimeout(() => {
+      controller.abort();
+      if (reqId === searchReqIdRef.current) {
+        setSearching(false);
+        if (localMatches.length === 0) {
+          setSearchError("Search timed out. Please retry.");
+        }
+      }
+    }, 8000);
     const timer = window.setTimeout(async () => {
       try {
         const res = await fetch(`/api/products/search?q=${encodeURIComponent(q)}`, {
@@ -432,15 +441,18 @@ export function BillingWorkspace({
           }
         }
       } finally {
-        if (!controller.signal.aborted && reqId === searchReqIdRef.current) {
+        window.clearTimeout(timeoutId);
+        if (reqId === searchReqIdRef.current) {
           setSearching(false);
         }
       }
-    }, 140);
+    }, 150);
 
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      window.clearTimeout(timeoutId);
+      setSearching(false);
     };
   }, [productQuery]);
 
