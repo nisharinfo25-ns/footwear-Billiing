@@ -104,6 +104,8 @@ export function AccountsManager({
   payments,
   expenses,
   supplierPayments = [],
+  transfers = [],
+  closings = [],
   outstanding,
   customers,
   from,
@@ -113,6 +115,8 @@ export function AccountsManager({
   payments: PaymentRow[];
   expenses: ExpenseRow[];
   supplierPayments?: SupplierPaymentRow[];
+  transfers?: any[];
+  closings?: any[];
   outstanding: OutstandingInvoice[];
   customers: AccountCustomer[];
   from: string;
@@ -130,8 +134,19 @@ export function AccountsManager({
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<"outstanding" | "receipts" | "expenses" | "closing" | "cashbook">("outstanding");
-  const [openingCash, setOpeningCash] = useState("0");
   const [closingDate, setClosingDate] = useState(toISODateInput());
+  const [actualCash, setActualCash] = useState("");
+  const [closingRemarks, setClosingRemarks] = useState("");
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferForm, setTransferForm] = useState({
+    transferDate: toISODateInput(),
+    transferType: "cash_deposit",
+    fromAccount: "Cash in Hand",
+    toAccount: "Bank Account",
+    amount: "",
+    reference: "",
+    notes: "",
+  });
   const [query, setQuery] = useState("");
   const [payOpen, setPayOpen] = useState(false);
   const [expOpen, setExpOpen] = useState(false);
@@ -455,60 +470,205 @@ export function AccountsManager({
         const dayPayments = payments.filter((p) => String(p.paid_at).slice(0, 10) === closingDate);
         const dayExpenses = expenses.filter((e) => String(e.expense_date).slice(0, 10) === closingDate);
         const daySupPays = supplierPayments.filter((s) => String(s.paid_at).slice(0, 10) === closingDate);
+        const dayTransfers = transfers.filter((t: any) => String(t.transfer_date).slice(0, 10) === closingDate);
 
-        const cashIn = dayPayments.filter((p) => p.method === "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
-        const digitalIn = dayPayments.filter((p) => p.method !== "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
+        const prevClosing = closings
+          .filter((c: any) => String(c.closing_date) < closingDate)
+          .sort((a: any, b: any) => String(b.closing_date).localeCompare(String(a.closing_date)))[0];
+        const openVal = Number(prevClosing?.actual_cash_in_hand ?? 0);
+
+        const cashReceipts = dayPayments.filter((p) => p.method === "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
+        const cashWithdrawals = dayTransfers.filter((t: any) => t.transfer_type === "cash_withdrawal").reduce((s, t: any) => s + Number(t.amount ?? 0), 0);
+        const cashReceivedTotal = cashReceipts + cashWithdrawals;
+
         const cashSupOut = daySupPays.filter((p) => p.method === "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
         const cashExpOut = dayExpenses.filter((e) => e.method === "cash").reduce((s, e) => s + Number(e.amount ?? 0), 0);
+        const cashDeposits = dayTransfers.filter((t: any) => t.transfer_type === "cash_deposit").reduce((s, t: any) => s + Number(t.amount ?? 0), 0);
+        const cashPaidTotal = cashSupOut + cashExpOut + cashDeposits;
+
+        const expectedCash = openVal + cashReceivedTotal - cashPaidTotal;
+        const digitalIn = dayPayments.filter((p) => p.method !== "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0) + cashDeposits;
         const digitalOut =
           daySupPays.filter((p) => p.method !== "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0) +
-          dayExpenses.filter((e) => e.method !== "cash").reduce((s, e) => s + Number(e.amount ?? 0), 0);
-        const openVal = Number(openingCash || 0);
-        const closingCash = openVal + cashIn - cashSupOut - cashExpOut;
+          dayExpenses.filter((e) => e.method !== "cash").reduce((s, e) => s + Number(e.amount ?? 0), 0) +
+          cashWithdrawals;
+        const bankClosing = digitalIn - digitalOut;
+
+        const hasActual = actualCash.trim() !== "";
+        const actualNum = Number(actualCash || 0);
+        const diff = actualNum - expectedCash;
+        const matchStatus = !hasActual ? null : Math.abs(diff) <= 0.01 ? "matched" : diff < 0 ? "shortage" : "excess";
+        const alreadyClosed = closings.find((c: any) => String(c.closing_date).slice(0, 10) === closingDate);
+
+        async function closeDay() {
+          if (!hasActual || actualNum < 0) {
+            toast("Enter Actual Cash in Hand.", "error");
+            return;
+          }
+          if (matchStatus !== "matched" && closingRemarks.trim().length < 3) {
+            toast("Remarks are required when cash has a shortage or excess.", "error");
+            return;
+          }
+          setBusy(true);
+          try {
+            const res = await fetch("/api/accounts/closing", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                closingDate,
+                openingCash: openVal,
+                cashReceived: cashReceivedTotal,
+                cashPaid: cashPaidTotal,
+                cashExpenses: cashExpOut,
+                cashRefunds: 0,
+                cashTransfers: cashWithdrawals - cashDeposits,
+                expectedClosingCash: expectedCash,
+                actualCashInHand: actualNum,
+                bankClosingBalance: bankClosing,
+                remarks: closingRemarks,
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error ?? "Could not close day.");
+            toast("Daily cash closing recorded.");
+            setActualCash("");
+            setClosingRemarks("");
+            router.refresh();
+          } catch (err) {
+            toast(err instanceof Error ? err.message : "Could not close day.", "error");
+          } finally {
+            setBusy(false);
+          }
+        }
 
         return (
-          <section className="card mt-3">
-            <div className="card-header">
-              <div>
-                <h2 className="card-title">Daily Cash Closing &amp; Drawer Reconciliation</h2>
-                <p className="text-[11.5px] text-ink-400">
-                  Physical Cash = Opening Cash + Cash Receipts - Cash Supplier Payments - Cash Expenses (UPI/Bank/Card excluded).
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
+          <div className="mt-3 space-y-4">
+            <section className="card">
+              <div className="card-header">
+                <div>
+                  <h2 className="card-title">Daily Cash Closing &amp; Reconciliation</h2>
+                  <p className="text-[11.5px] text-ink-400">
+                    All figures auto-calculate from database transactions. Enter only Actual Cash in Hand.
+                  </p>
+                </div>
                 <input type="date" className="input h-8 w-40" value={closingDate} onChange={(e) => setClosingDate(e.target.value)} />
-                <input
-                  type="number"
-                  className="input h-8 w-36"
-                  placeholder="Opening Cash ₹"
-                  value={openingCash}
-                  onChange={(e) => setOpeningCash(e.target.value)}
-                />
               </div>
-            </div>
-            <div className="card-body grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="rounded-lg border border-ink-200 bg-ink-50/70 p-4 space-y-2 text-[13px]">
-                <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">Physical Cash Drawer</div>
-                <div className="flex justify-between"><span>Opening Cash</span><strong>{inr(openVal)}</strong></div>
-                <div className="flex justify-between text-emerald-700"><span>+ Cash Sales &amp; Collections</span><strong>{inr(cashIn)}</strong></div>
-                <div className="flex justify-between text-red-700"><span>- Cash Supplier Payments</span><strong>{inr(cashSupOut)}</strong></div>
-                <div className="flex justify-between text-red-700"><span>- Cash Expenses</span><strong>{inr(cashExpOut)}</strong></div>
-                <div className="flex justify-between border-t border-ink-300 pt-2 text-[15px] font-bold text-ink-950">
-                  <span>Expected Closing Cash</span>
-                  <span>{inr(closingCash)}</span>
+              <div className="card-body grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-lg border border-ink-200 bg-ink-50/70 p-4 space-y-2 text-[13px]">
+                  <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">Physical Cash Drawer (Auto-Calculated)</div>
+                  <div className="flex justify-between"><span>Opening Cash</span><strong>{inr(openVal)}</strong></div>
+                  <div className="flex justify-between text-emerald-700"><span>+ Cash Received (Sales, Collections, Withdrawals)</span><strong>{inr(cashReceivedTotal)}</strong></div>
+                  <div className="flex justify-between text-red-700"><span>- Cash Paid (Suppliers, Expenses, Deposits)</span><strong>{inr(cashPaidTotal)}</strong></div>
+                  <div className="flex justify-between border-t border-ink-300 pt-2 text-[15px] font-bold text-ink-950">
+                    <span>Expected Closing Cash</span>
+                    <span>{inr(expectedCash)}</span>
+                  </div>
+                  <div className="flex justify-between text-[12px] text-ink-500 pt-1">
+                    <span>Separate Bank / UPI Net Flow</span>
+                    <strong>{inr(bankClosing)}</strong>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-ink-200 bg-white p-4 space-y-3 text-[13px]">
+                  <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">Counted Cash Verification</div>
+                  {alreadyClosed ? (
+                    <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-[12.5px] text-emerald-900">
+                      Day {formatDate(closingDate)} is already closed by {alreadyClosed.closed_by_name || "Staff"} · Actual {inr(alreadyClosed.actual_cash_in_hand)} ({alreadyClosed.status.toUpperCase()}).
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="label">Actual Cash in Hand (₹) *</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          className="input"
+                          placeholder="Enter counted cash in drawer"
+                          value={actualCash}
+                          onChange={(e) => setActualCash(e.target.value)}
+                        />
+                      </div>
+                      {hasActual ? (
+                        <div className={`rounded-md border px-3 py-2 text-[12.5px] font-semibold ${
+                          matchStatus === "matched"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                            : matchStatus === "shortage"
+                              ? "border-red-200 bg-red-50 text-red-800"
+                              : "border-amber-200 bg-amber-50 text-amber-800"
+                        }`}>
+                          {matchStatus === "matched"
+                            ? "Matched (Difference: ₹0.00)"
+                            : matchStatus === "shortage"
+                              ? `Cash Shortage: ${inr(Math.abs(diff))}`
+                              : `Excess Cash: ${inr(diff)}`}
+                        </div>
+                      ) : null}
+                      <div>
+                        <label className="label">Remarks {matchStatus && matchStatus !== "matched" ? "*" : "(Optional)"}</label>
+                        <input
+                          className="input"
+                          placeholder="Required if shortage or excess exists"
+                          value={closingRemarks}
+                          onChange={(e) => setClosingRemarks(e.target.value)}
+                        />
+                      </div>
+                      <button type="button" className="btn-primary w-full" onClick={() => void closeDay()} disabled={busy}>
+                        {busy ? <Spinner /> : null} Close Day
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
-              <div className="rounded-lg border border-ink-200 bg-white p-4 space-y-2 text-[13px]">
-                <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">UPI / Bank / Card Summary</div>
-                <div className="flex justify-between text-emerald-700"><span>Digital Receipts (UPI/Bank/Card)</span><strong>{inr(digitalIn)}</strong></div>
-                <div className="flex justify-between text-red-700"><span>Digital Outflows (Supplier/Expenses)</span><strong>{inr(digitalOut)}</strong></div>
-                <div className="flex justify-between border-t border-ink-200 pt-2 font-bold text-ink-900">
-                  <span>Net Digital Flow</span>
-                  <span>{inr(digitalIn - digitalOut)}</span>
-                </div>
+            </section>
+
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">Daily Closing History</h2>
+                <button type="button" className="btn-outline btn-sm" onClick={() => window.print()}>
+                  Print Closing History
+                </button>
               </div>
-            </div>
-          </section>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th className="text-right">Opening</th>
+                      <th className="text-right">Cash In</th>
+                      <th className="text-right">Cash Out</th>
+                      <th className="text-right">Expected</th>
+                      <th className="text-right">Actual</th>
+                      <th className="text-right">Diff</th>
+                      <th>Status</th>
+                      <th>Remarks</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {closings.length === 0 ? (
+                      <tr><td colSpan={9} className="text-center text-ink-400 py-6">No daily closings recorded yet.</td></tr>
+                    ) : closings.map((c: any) => (
+                      <tr key={c.id}>
+                        <td>{formatDate(c.closing_date)}</td>
+                        <td className="text-right">{inr(c.opening_cash)}</td>
+                        <td className="text-right text-emerald-700">{inr(c.cash_received)}</td>
+                        <td className="text-right text-red-700">{inr(c.cash_paid)}</td>
+                        <td className="text-right font-medium">{inr(c.expected_closing_cash)}</td>
+                        <td className="text-right font-semibold">{inr(c.actual_cash_in_hand)}</td>
+                        <td className="text-right font-semibold">{inr(c.difference)}</td>
+                        <td>
+                          <Badge tone={c.status === "matched" ? "success" : c.status === "shortage" ? "danger" : "warning"}>
+                            {c.status}
+                          </Badge>
+                        </td>
+                        <td className="text-[11.5px] text-ink-500">{c.remarks || "-"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
         );
       })() : null}
 
@@ -544,13 +704,28 @@ export function AccountsManager({
             outAmt: Number(e.amount ?? 0),
             ref: e.reference || "-",
           })),
+          ...transfers.map((t: any) => ({
+            id: `tr-${t.id}`,
+            date: String(t.transfer_date).slice(0, 10),
+            type: t.transfer_type === "cash_deposit" ? "Cash Deposit" : t.transfer_type === "cash_withdrawal" ? "Cash Withdrawal" : "Bank Transfer",
+            party: `${t.from_account} -> ${t.to_account}`,
+            mode: t.transfer_type === "bank_transfer" ? "bank" : "cash",
+            inAmt: t.transfer_type === "cash_withdrawal" ? Number(t.amount ?? 0) : 0,
+            outAmt: t.transfer_type === "cash_deposit" ? Number(t.amount ?? 0) : 0,
+            ref: t.reference || "-",
+          })),
         ].sort((a, b) => b.date.localeCompare(a.date));
 
         return (
           <section className="card mt-3">
             <div className="card-header">
-              <h2 className="card-title">Cash &amp; Bank Book</h2>
-              <span className="text-[11.5px] text-ink-400">{entries.length} entries</span>
+              <div>
+                <h2 className="card-title">Cash &amp; Bank Book</h2>
+                <span className="text-[11.5px] text-ink-400">{entries.length} entries · Internal transfers do not count as income/expense</span>
+              </div>
+              <button type="button" className="btn-outline btn-sm" onClick={() => setTransferOpen(true)}>
+                <Plus className="h-3.5 w-3.5" /> Cash Deposit / Transfer
+              </button>
             </div>
             <div className="table-wrap">
               <table className="data-table">
@@ -636,60 +811,205 @@ export function AccountsManager({
         const dayPayments = payments.filter((p) => String(p.paid_at).slice(0, 10) === closingDate);
         const dayExpenses = expenses.filter((e) => String(e.expense_date).slice(0, 10) === closingDate);
         const daySupPays = supplierPayments.filter((s) => String(s.paid_at).slice(0, 10) === closingDate);
+        const dayTransfers = transfers.filter((t: any) => String(t.transfer_date).slice(0, 10) === closingDate);
 
-        const cashIn = dayPayments.filter((p) => p.method === "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
-        const digitalIn = dayPayments.filter((p) => p.method !== "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
+        const prevClosing = closings
+          .filter((c: any) => String(c.closing_date) < closingDate)
+          .sort((a: any, b: any) => String(b.closing_date).localeCompare(String(a.closing_date)))[0];
+        const openVal = Number(prevClosing?.actual_cash_in_hand ?? 0);
+
+        const cashReceipts = dayPayments.filter((p) => p.method === "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
+        const cashWithdrawals = dayTransfers.filter((t: any) => t.transfer_type === "cash_withdrawal").reduce((s, t: any) => s + Number(t.amount ?? 0), 0);
+        const cashReceivedTotal = cashReceipts + cashWithdrawals;
+
         const cashSupOut = daySupPays.filter((p) => p.method === "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
         const cashExpOut = dayExpenses.filter((e) => e.method === "cash").reduce((s, e) => s + Number(e.amount ?? 0), 0);
+        const cashDeposits = dayTransfers.filter((t: any) => t.transfer_type === "cash_deposit").reduce((s, t: any) => s + Number(t.amount ?? 0), 0);
+        const cashPaidTotal = cashSupOut + cashExpOut + cashDeposits;
+
+        const expectedCash = openVal + cashReceivedTotal - cashPaidTotal;
+        const digitalIn = dayPayments.filter((p) => p.method !== "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0) + cashDeposits;
         const digitalOut =
           daySupPays.filter((p) => p.method !== "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0) +
-          dayExpenses.filter((e) => e.method !== "cash").reduce((s, e) => s + Number(e.amount ?? 0), 0);
-        const openVal = Number(openingCash || 0);
-        const closingCash = openVal + cashIn - cashSupOut - cashExpOut;
+          dayExpenses.filter((e) => e.method !== "cash").reduce((s, e) => s + Number(e.amount ?? 0), 0) +
+          cashWithdrawals;
+        const bankClosing = digitalIn - digitalOut;
+
+        const hasActual = actualCash.trim() !== "";
+        const actualNum = Number(actualCash || 0);
+        const diff = actualNum - expectedCash;
+        const matchStatus = !hasActual ? null : Math.abs(diff) <= 0.01 ? "matched" : diff < 0 ? "shortage" : "excess";
+        const alreadyClosed = closings.find((c: any) => String(c.closing_date).slice(0, 10) === closingDate);
+
+        async function closeDay() {
+          if (!hasActual || actualNum < 0) {
+            toast("Enter Actual Cash in Hand.", "error");
+            return;
+          }
+          if (matchStatus !== "matched" && closingRemarks.trim().length < 3) {
+            toast("Remarks are required when cash has a shortage or excess.", "error");
+            return;
+          }
+          setBusy(true);
+          try {
+            const res = await fetch("/api/accounts/closing", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                closingDate,
+                openingCash: openVal,
+                cashReceived: cashReceivedTotal,
+                cashPaid: cashPaidTotal,
+                cashExpenses: cashExpOut,
+                cashRefunds: 0,
+                cashTransfers: cashWithdrawals - cashDeposits,
+                expectedClosingCash: expectedCash,
+                actualCashInHand: actualNum,
+                bankClosingBalance: bankClosing,
+                remarks: closingRemarks,
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error ?? "Could not close day.");
+            toast("Daily cash closing recorded.");
+            setActualCash("");
+            setClosingRemarks("");
+            router.refresh();
+          } catch (err) {
+            toast(err instanceof Error ? err.message : "Could not close day.", "error");
+          } finally {
+            setBusy(false);
+          }
+        }
 
         return (
-          <section className="card mt-3">
-            <div className="card-header">
-              <div>
-                <h2 className="card-title">Daily Cash Closing &amp; Drawer Reconciliation</h2>
-                <p className="text-[11.5px] text-ink-400">
-                  Physical Cash = Opening Cash + Cash Receipts - Cash Supplier Payments - Cash Expenses (UPI/Bank/Card excluded).
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
+          <div className="mt-3 space-y-4">
+            <section className="card">
+              <div className="card-header">
+                <div>
+                  <h2 className="card-title">Daily Cash Closing &amp; Reconciliation</h2>
+                  <p className="text-[11.5px] text-ink-400">
+                    All figures auto-calculate from database transactions. Enter only Actual Cash in Hand.
+                  </p>
+                </div>
                 <input type="date" className="input h-8 w-40" value={closingDate} onChange={(e) => setClosingDate(e.target.value)} />
-                <input
-                  type="number"
-                  className="input h-8 w-36"
-                  placeholder="Opening Cash ₹"
-                  value={openingCash}
-                  onChange={(e) => setOpeningCash(e.target.value)}
-                />
               </div>
-            </div>
-            <div className="card-body grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="rounded-lg border border-ink-200 bg-ink-50/70 p-4 space-y-2 text-[13px]">
-                <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">Physical Cash Drawer</div>
-                <div className="flex justify-between"><span>Opening Cash</span><strong>{inr(openVal)}</strong></div>
-                <div className="flex justify-between text-emerald-700"><span>+ Cash Sales &amp; Collections</span><strong>{inr(cashIn)}</strong></div>
-                <div className="flex justify-between text-red-700"><span>- Cash Supplier Payments</span><strong>{inr(cashSupOut)}</strong></div>
-                <div className="flex justify-between text-red-700"><span>- Cash Expenses</span><strong>{inr(cashExpOut)}</strong></div>
-                <div className="flex justify-between border-t border-ink-300 pt-2 text-[15px] font-bold text-ink-950">
-                  <span>Expected Closing Cash</span>
-                  <span>{inr(closingCash)}</span>
+              <div className="card-body grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-lg border border-ink-200 bg-ink-50/70 p-4 space-y-2 text-[13px]">
+                  <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">Physical Cash Drawer (Auto-Calculated)</div>
+                  <div className="flex justify-between"><span>Opening Cash</span><strong>{inr(openVal)}</strong></div>
+                  <div className="flex justify-between text-emerald-700"><span>+ Cash Received (Sales, Collections, Withdrawals)</span><strong>{inr(cashReceivedTotal)}</strong></div>
+                  <div className="flex justify-between text-red-700"><span>- Cash Paid (Suppliers, Expenses, Deposits)</span><strong>{inr(cashPaidTotal)}</strong></div>
+                  <div className="flex justify-between border-t border-ink-300 pt-2 text-[15px] font-bold text-ink-950">
+                    <span>Expected Closing Cash</span>
+                    <span>{inr(expectedCash)}</span>
+                  </div>
+                  <div className="flex justify-between text-[12px] text-ink-500 pt-1">
+                    <span>Separate Bank / UPI Net Flow</span>
+                    <strong>{inr(bankClosing)}</strong>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-ink-200 bg-white p-4 space-y-3 text-[13px]">
+                  <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">Counted Cash Verification</div>
+                  {alreadyClosed ? (
+                    <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-[12.5px] text-emerald-900">
+                      Day {formatDate(closingDate)} is already closed by {alreadyClosed.closed_by_name || "Staff"} · Actual {inr(alreadyClosed.actual_cash_in_hand)} ({alreadyClosed.status.toUpperCase()}).
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="label">Actual Cash in Hand (₹) *</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          className="input"
+                          placeholder="Enter counted cash in drawer"
+                          value={actualCash}
+                          onChange={(e) => setActualCash(e.target.value)}
+                        />
+                      </div>
+                      {hasActual ? (
+                        <div className={`rounded-md border px-3 py-2 text-[12.5px] font-semibold ${
+                          matchStatus === "matched"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                            : matchStatus === "shortage"
+                              ? "border-red-200 bg-red-50 text-red-800"
+                              : "border-amber-200 bg-amber-50 text-amber-800"
+                        }`}>
+                          {matchStatus === "matched"
+                            ? "Matched (Difference: ₹0.00)"
+                            : matchStatus === "shortage"
+                              ? `Cash Shortage: ${inr(Math.abs(diff))}`
+                              : `Excess Cash: ${inr(diff)}`}
+                        </div>
+                      ) : null}
+                      <div>
+                        <label className="label">Remarks {matchStatus && matchStatus !== "matched" ? "*" : "(Optional)"}</label>
+                        <input
+                          className="input"
+                          placeholder="Required if shortage or excess exists"
+                          value={closingRemarks}
+                          onChange={(e) => setClosingRemarks(e.target.value)}
+                        />
+                      </div>
+                      <button type="button" className="btn-primary w-full" onClick={() => void closeDay()} disabled={busy}>
+                        {busy ? <Spinner /> : null} Close Day
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
-              <div className="rounded-lg border border-ink-200 bg-white p-4 space-y-2 text-[13px]">
-                <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">UPI / Bank / Card Summary</div>
-                <div className="flex justify-between text-emerald-700"><span>Digital Receipts (UPI/Bank/Card)</span><strong>{inr(digitalIn)}</strong></div>
-                <div className="flex justify-between text-red-700"><span>Digital Outflows (Supplier/Expenses)</span><strong>{inr(digitalOut)}</strong></div>
-                <div className="flex justify-between border-t border-ink-200 pt-2 font-bold text-ink-900">
-                  <span>Net Digital Flow</span>
-                  <span>{inr(digitalIn - digitalOut)}</span>
-                </div>
+            </section>
+
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">Daily Closing History</h2>
+                <button type="button" className="btn-outline btn-sm" onClick={() => window.print()}>
+                  Print Closing History
+                </button>
               </div>
-            </div>
-          </section>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th className="text-right">Opening</th>
+                      <th className="text-right">Cash In</th>
+                      <th className="text-right">Cash Out</th>
+                      <th className="text-right">Expected</th>
+                      <th className="text-right">Actual</th>
+                      <th className="text-right">Diff</th>
+                      <th>Status</th>
+                      <th>Remarks</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {closings.length === 0 ? (
+                      <tr><td colSpan={9} className="text-center text-ink-400 py-6">No daily closings recorded yet.</td></tr>
+                    ) : closings.map((c: any) => (
+                      <tr key={c.id}>
+                        <td>{formatDate(c.closing_date)}</td>
+                        <td className="text-right">{inr(c.opening_cash)}</td>
+                        <td className="text-right text-emerald-700">{inr(c.cash_received)}</td>
+                        <td className="text-right text-red-700">{inr(c.cash_paid)}</td>
+                        <td className="text-right font-medium">{inr(c.expected_closing_cash)}</td>
+                        <td className="text-right font-semibold">{inr(c.actual_cash_in_hand)}</td>
+                        <td className="text-right font-semibold">{inr(c.difference)}</td>
+                        <td>
+                          <Badge tone={c.status === "matched" ? "success" : c.status === "shortage" ? "danger" : "warning"}>
+                            {c.status}
+                          </Badge>
+                        </td>
+                        <td className="text-[11.5px] text-ink-500">{c.remarks || "-"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
         );
       })() : null}
 
@@ -725,13 +1045,28 @@ export function AccountsManager({
             outAmt: Number(e.amount ?? 0),
             ref: e.reference || "-",
           })),
+          ...transfers.map((t: any) => ({
+            id: `tr-${t.id}`,
+            date: String(t.transfer_date).slice(0, 10),
+            type: t.transfer_type === "cash_deposit" ? "Cash Deposit" : t.transfer_type === "cash_withdrawal" ? "Cash Withdrawal" : "Bank Transfer",
+            party: `${t.from_account} -> ${t.to_account}`,
+            mode: t.transfer_type === "bank_transfer" ? "bank" : "cash",
+            inAmt: t.transfer_type === "cash_withdrawal" ? Number(t.amount ?? 0) : 0,
+            outAmt: t.transfer_type === "cash_deposit" ? Number(t.amount ?? 0) : 0,
+            ref: t.reference || "-",
+          })),
         ].sort((a, b) => b.date.localeCompare(a.date));
 
         return (
           <section className="card mt-3">
             <div className="card-header">
-              <h2 className="card-title">Cash &amp; Bank Book</h2>
-              <span className="text-[11.5px] text-ink-400">{entries.length} entries</span>
+              <div>
+                <h2 className="card-title">Cash &amp; Bank Book</h2>
+                <span className="text-[11.5px] text-ink-400">{entries.length} entries · Internal transfers do not count as income/expense</span>
+              </div>
+              <button type="button" className="btn-outline btn-sm" onClick={() => setTransferOpen(true)}>
+                <Plus className="h-3.5 w-3.5" /> Cash Deposit / Transfer
+              </button>
             </div>
             <div className="table-wrap">
               <table className="data-table">
@@ -818,60 +1153,205 @@ export function AccountsManager({
         const dayPayments = payments.filter((p) => String(p.paid_at).slice(0, 10) === closingDate);
         const dayExpenses = expenses.filter((e) => String(e.expense_date).slice(0, 10) === closingDate);
         const daySupPays = supplierPayments.filter((s) => String(s.paid_at).slice(0, 10) === closingDate);
+        const dayTransfers = transfers.filter((t: any) => String(t.transfer_date).slice(0, 10) === closingDate);
 
-        const cashIn = dayPayments.filter((p) => p.method === "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
-        const digitalIn = dayPayments.filter((p) => p.method !== "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
+        const prevClosing = closings
+          .filter((c: any) => String(c.closing_date) < closingDate)
+          .sort((a: any, b: any) => String(b.closing_date).localeCompare(String(a.closing_date)))[0];
+        const openVal = Number(prevClosing?.actual_cash_in_hand ?? 0);
+
+        const cashReceipts = dayPayments.filter((p) => p.method === "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
+        const cashWithdrawals = dayTransfers.filter((t: any) => t.transfer_type === "cash_withdrawal").reduce((s, t: any) => s + Number(t.amount ?? 0), 0);
+        const cashReceivedTotal = cashReceipts + cashWithdrawals;
+
         const cashSupOut = daySupPays.filter((p) => p.method === "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0);
         const cashExpOut = dayExpenses.filter((e) => e.method === "cash").reduce((s, e) => s + Number(e.amount ?? 0), 0);
+        const cashDeposits = dayTransfers.filter((t: any) => t.transfer_type === "cash_deposit").reduce((s, t: any) => s + Number(t.amount ?? 0), 0);
+        const cashPaidTotal = cashSupOut + cashExpOut + cashDeposits;
+
+        const expectedCash = openVal + cashReceivedTotal - cashPaidTotal;
+        const digitalIn = dayPayments.filter((p) => p.method !== "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0) + cashDeposits;
         const digitalOut =
           daySupPays.filter((p) => p.method !== "cash").reduce((s, p) => s + Number(p.amount ?? 0), 0) +
-          dayExpenses.filter((e) => e.method !== "cash").reduce((s, e) => s + Number(e.amount ?? 0), 0);
-        const openVal = Number(openingCash || 0);
-        const closingCash = openVal + cashIn - cashSupOut - cashExpOut;
+          dayExpenses.filter((e) => e.method !== "cash").reduce((s, e) => s + Number(e.amount ?? 0), 0) +
+          cashWithdrawals;
+        const bankClosing = digitalIn - digitalOut;
+
+        const hasActual = actualCash.trim() !== "";
+        const actualNum = Number(actualCash || 0);
+        const diff = actualNum - expectedCash;
+        const matchStatus = !hasActual ? null : Math.abs(diff) <= 0.01 ? "matched" : diff < 0 ? "shortage" : "excess";
+        const alreadyClosed = closings.find((c: any) => String(c.closing_date).slice(0, 10) === closingDate);
+
+        async function closeDay() {
+          if (!hasActual || actualNum < 0) {
+            toast("Enter Actual Cash in Hand.", "error");
+            return;
+          }
+          if (matchStatus !== "matched" && closingRemarks.trim().length < 3) {
+            toast("Remarks are required when cash has a shortage or excess.", "error");
+            return;
+          }
+          setBusy(true);
+          try {
+            const res = await fetch("/api/accounts/closing", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                closingDate,
+                openingCash: openVal,
+                cashReceived: cashReceivedTotal,
+                cashPaid: cashPaidTotal,
+                cashExpenses: cashExpOut,
+                cashRefunds: 0,
+                cashTransfers: cashWithdrawals - cashDeposits,
+                expectedClosingCash: expectedCash,
+                actualCashInHand: actualNum,
+                bankClosingBalance: bankClosing,
+                remarks: closingRemarks,
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error ?? "Could not close day.");
+            toast("Daily cash closing recorded.");
+            setActualCash("");
+            setClosingRemarks("");
+            router.refresh();
+          } catch (err) {
+            toast(err instanceof Error ? err.message : "Could not close day.", "error");
+          } finally {
+            setBusy(false);
+          }
+        }
 
         return (
-          <section className="card mt-3">
-            <div className="card-header">
-              <div>
-                <h2 className="card-title">Daily Cash Closing &amp; Drawer Reconciliation</h2>
-                <p className="text-[11.5px] text-ink-400">
-                  Physical Cash = Opening Cash + Cash Receipts - Cash Supplier Payments - Cash Expenses (UPI/Bank/Card excluded).
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
+          <div className="mt-3 space-y-4">
+            <section className="card">
+              <div className="card-header">
+                <div>
+                  <h2 className="card-title">Daily Cash Closing &amp; Reconciliation</h2>
+                  <p className="text-[11.5px] text-ink-400">
+                    All figures auto-calculate from database transactions. Enter only Actual Cash in Hand.
+                  </p>
+                </div>
                 <input type="date" className="input h-8 w-40" value={closingDate} onChange={(e) => setClosingDate(e.target.value)} />
-                <input
-                  type="number"
-                  className="input h-8 w-36"
-                  placeholder="Opening Cash ₹"
-                  value={openingCash}
-                  onChange={(e) => setOpeningCash(e.target.value)}
-                />
               </div>
-            </div>
-            <div className="card-body grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="rounded-lg border border-ink-200 bg-ink-50/70 p-4 space-y-2 text-[13px]">
-                <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">Physical Cash Drawer</div>
-                <div className="flex justify-between"><span>Opening Cash</span><strong>{inr(openVal)}</strong></div>
-                <div className="flex justify-between text-emerald-700"><span>+ Cash Sales &amp; Collections</span><strong>{inr(cashIn)}</strong></div>
-                <div className="flex justify-between text-red-700"><span>- Cash Supplier Payments</span><strong>{inr(cashSupOut)}</strong></div>
-                <div className="flex justify-between text-red-700"><span>- Cash Expenses</span><strong>{inr(cashExpOut)}</strong></div>
-                <div className="flex justify-between border-t border-ink-300 pt-2 text-[15px] font-bold text-ink-950">
-                  <span>Expected Closing Cash</span>
-                  <span>{inr(closingCash)}</span>
+              <div className="card-body grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-lg border border-ink-200 bg-ink-50/70 p-4 space-y-2 text-[13px]">
+                  <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">Physical Cash Drawer (Auto-Calculated)</div>
+                  <div className="flex justify-between"><span>Opening Cash</span><strong>{inr(openVal)}</strong></div>
+                  <div className="flex justify-between text-emerald-700"><span>+ Cash Received (Sales, Collections, Withdrawals)</span><strong>{inr(cashReceivedTotal)}</strong></div>
+                  <div className="flex justify-between text-red-700"><span>- Cash Paid (Suppliers, Expenses, Deposits)</span><strong>{inr(cashPaidTotal)}</strong></div>
+                  <div className="flex justify-between border-t border-ink-300 pt-2 text-[15px] font-bold text-ink-950">
+                    <span>Expected Closing Cash</span>
+                    <span>{inr(expectedCash)}</span>
+                  </div>
+                  <div className="flex justify-between text-[12px] text-ink-500 pt-1">
+                    <span>Separate Bank / UPI Net Flow</span>
+                    <strong>{inr(bankClosing)}</strong>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-ink-200 bg-white p-4 space-y-3 text-[13px]">
+                  <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">Counted Cash Verification</div>
+                  {alreadyClosed ? (
+                    <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-[12.5px] text-emerald-900">
+                      Day {formatDate(closingDate)} is already closed by {alreadyClosed.closed_by_name || "Staff"} · Actual {inr(alreadyClosed.actual_cash_in_hand)} ({alreadyClosed.status.toUpperCase()}).
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="label">Actual Cash in Hand (₹) *</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          className="input"
+                          placeholder="Enter counted cash in drawer"
+                          value={actualCash}
+                          onChange={(e) => setActualCash(e.target.value)}
+                        />
+                      </div>
+                      {hasActual ? (
+                        <div className={`rounded-md border px-3 py-2 text-[12.5px] font-semibold ${
+                          matchStatus === "matched"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                            : matchStatus === "shortage"
+                              ? "border-red-200 bg-red-50 text-red-800"
+                              : "border-amber-200 bg-amber-50 text-amber-800"
+                        }`}>
+                          {matchStatus === "matched"
+                            ? "Matched (Difference: ₹0.00)"
+                            : matchStatus === "shortage"
+                              ? `Cash Shortage: ${inr(Math.abs(diff))}`
+                              : `Excess Cash: ${inr(diff)}`}
+                        </div>
+                      ) : null}
+                      <div>
+                        <label className="label">Remarks {matchStatus && matchStatus !== "matched" ? "*" : "(Optional)"}</label>
+                        <input
+                          className="input"
+                          placeholder="Required if shortage or excess exists"
+                          value={closingRemarks}
+                          onChange={(e) => setClosingRemarks(e.target.value)}
+                        />
+                      </div>
+                      <button type="button" className="btn-primary w-full" onClick={() => void closeDay()} disabled={busy}>
+                        {busy ? <Spinner /> : null} Close Day
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
-              <div className="rounded-lg border border-ink-200 bg-white p-4 space-y-2 text-[13px]">
-                <div className="font-semibold text-ink-900 border-b border-ink-200 pb-1.5">UPI / Bank / Card Summary</div>
-                <div className="flex justify-between text-emerald-700"><span>Digital Receipts (UPI/Bank/Card)</span><strong>{inr(digitalIn)}</strong></div>
-                <div className="flex justify-between text-red-700"><span>Digital Outflows (Supplier/Expenses)</span><strong>{inr(digitalOut)}</strong></div>
-                <div className="flex justify-between border-t border-ink-200 pt-2 font-bold text-ink-900">
-                  <span>Net Digital Flow</span>
-                  <span>{inr(digitalIn - digitalOut)}</span>
-                </div>
+            </section>
+
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">Daily Closing History</h2>
+                <button type="button" className="btn-outline btn-sm" onClick={() => window.print()}>
+                  Print Closing History
+                </button>
               </div>
-            </div>
-          </section>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th className="text-right">Opening</th>
+                      <th className="text-right">Cash In</th>
+                      <th className="text-right">Cash Out</th>
+                      <th className="text-right">Expected</th>
+                      <th className="text-right">Actual</th>
+                      <th className="text-right">Diff</th>
+                      <th>Status</th>
+                      <th>Remarks</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {closings.length === 0 ? (
+                      <tr><td colSpan={9} className="text-center text-ink-400 py-6">No daily closings recorded yet.</td></tr>
+                    ) : closings.map((c: any) => (
+                      <tr key={c.id}>
+                        <td>{formatDate(c.closing_date)}</td>
+                        <td className="text-right">{inr(c.opening_cash)}</td>
+                        <td className="text-right text-emerald-700">{inr(c.cash_received)}</td>
+                        <td className="text-right text-red-700">{inr(c.cash_paid)}</td>
+                        <td className="text-right font-medium">{inr(c.expected_closing_cash)}</td>
+                        <td className="text-right font-semibold">{inr(c.actual_cash_in_hand)}</td>
+                        <td className="text-right font-semibold">{inr(c.difference)}</td>
+                        <td>
+                          <Badge tone={c.status === "matched" ? "success" : c.status === "shortage" ? "danger" : "warning"}>
+                            {c.status}
+                          </Badge>
+                        </td>
+                        <td className="text-[11.5px] text-ink-500">{c.remarks || "-"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
         );
       })() : null}
 
@@ -907,13 +1387,28 @@ export function AccountsManager({
             outAmt: Number(e.amount ?? 0),
             ref: e.reference || "-",
           })),
+          ...transfers.map((t: any) => ({
+            id: `tr-${t.id}`,
+            date: String(t.transfer_date).slice(0, 10),
+            type: t.transfer_type === "cash_deposit" ? "Cash Deposit" : t.transfer_type === "cash_withdrawal" ? "Cash Withdrawal" : "Bank Transfer",
+            party: `${t.from_account} -> ${t.to_account}`,
+            mode: t.transfer_type === "bank_transfer" ? "bank" : "cash",
+            inAmt: t.transfer_type === "cash_withdrawal" ? Number(t.amount ?? 0) : 0,
+            outAmt: t.transfer_type === "cash_deposit" ? Number(t.amount ?? 0) : 0,
+            ref: t.reference || "-",
+          })),
         ].sort((a, b) => b.date.localeCompare(a.date));
 
         return (
           <section className="card mt-3">
             <div className="card-header">
-              <h2 className="card-title">Cash &amp; Bank Book</h2>
-              <span className="text-[11.5px] text-ink-400">{entries.length} entries</span>
+              <div>
+                <h2 className="card-title">Cash &amp; Bank Book</h2>
+                <span className="text-[11.5px] text-ink-400">{entries.length} entries · Internal transfers do not count as income/expense</span>
+              </div>
+              <button type="button" className="btn-outline btn-sm" onClick={() => setTransferOpen(true)}>
+                <Plus className="h-3.5 w-3.5" /> Cash Deposit / Transfer
+              </button>
             </div>
             <div className="table-wrap">
               <table className="data-table">
@@ -1120,6 +1615,77 @@ export function AccountsManager({
               value={expForm.notes}
               onChange={(event) => setExpForm({ ...expForm, notes: event.target.value })}
             />
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={transferOpen}
+        onClose={() => setTransferOpen(false)}
+        title="Cash & Bank Transfer"
+        subtitle="Record cash deposits, cash withdrawals, or bank transfers without affecting business income/expense."
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="btn-outline btn-sm" onClick={() => setTransferOpen(false)}>Cancel</button>
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              disabled={busy}
+              onClick={async () => {
+                if (!(Number(transferForm.amount) > 0)) {
+                  toast("Enter amount greater than zero.", "error");
+                  return;
+                }
+                setBusy(true);
+                try {
+                  const res = await fetch("/api/accounts/transfers", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ ...transferForm, amount: Number(transferForm.amount) }),
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (!res.ok) throw new Error(data.error ?? "Could not record transfer.");
+                  toast("Transfer recorded.");
+                  setTransferOpen(false);
+                  setTransferForm((p) => ({ ...p, amount: "", reference: "", notes: "" }));
+                  router.refresh();
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : "Could not record transfer.", "error");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? <Spinner /> : null} Save Transfer
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 p-4">
+          <div>
+            <label className="label">Transfer Type</label>
+            <select
+              className="select"
+              value={transferForm.transferType}
+              onChange={(e) => setTransferForm({ ...transferForm, transferType: e.target.value })}
+            >
+              <option value="cash_deposit">Cash Deposit (Cash -&gt; Bank)</option>
+              <option value="cash_withdrawal">Cash Withdrawal (Bank -&gt; Cash)</option>
+              <option value="bank_transfer">Bank-to-Bank Transfer</option>
+            </select>
+          </div>
+          <div>
+            <label className="label">Date</label>
+            <input type="date" className="input" value={transferForm.transferDate} onChange={(e) => setTransferForm({ ...transferForm, transferDate: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">Amount (₹) *</label>
+            <input type="number" min="1" step="0.01" className="input" value={transferForm.amount} onChange={(e) => setTransferForm({ ...transferForm, amount: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">Reference</label>
+            <input className="input" value={transferForm.reference} onChange={(e) => setTransferForm({ ...transferForm, reference: e.target.value })} />
           </div>
         </div>
       </Modal>

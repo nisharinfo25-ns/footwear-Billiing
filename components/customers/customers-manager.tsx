@@ -10,6 +10,7 @@ import { toast } from "@/components/ui/toast";
 import { INDIAN_STATES } from "@/lib/constants";
 import { formatDate } from "@/lib/dates";
 import { inr, num } from "@/lib/money";
+import { downloadPdf } from "@/lib/pdf";
 
 export type CustomerLedgerItem = {
   id: string;
@@ -324,11 +325,48 @@ export function CustomersManager({
         footer={
           <>
             <button className="btn-outline btn-sm" onClick={() => setLedgerCustomer(null)}>Close</button>
+            {ledgerCustomer ? (
+              <>
+                <button
+                  className="btn-outline btn-sm"
+                  onClick={async () => {
+                    const XLSX = await import("xlsx");
+                    const ws = XLSX.utils.json_to_sheet(
+                      activeLedger.map((e) => ({
+                        Date: formatDate(e.date),
+                        Type: e.type,
+                        Reference: e.reference || "-",
+                        Description: e.description || "-",
+                        Debit: num(e.debit),
+                        Credit: num(e.credit),
+                        Balance: e.running,
+                      })),
+                    );
+                    const wb = XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(wb, ws, "Customer Ledger");
+                    XLSX.writeFile(wb, `customer-ledger-${ledgerCustomer.name.replace(/\s+/g, "-")}.xlsx`);
+                  }}
+                >
+                  Excel
+                </button>
+                <button
+                  className="btn-outline btn-sm"
+                  onClick={() =>
+                    void downloadPdf(
+                      "customer-ledger-print",
+                      `customer-ledger-${ledgerCustomer.name.replace(/\s+/g, "-")}.pdf`,
+                    )
+                  }
+                >
+                  PDF
+                </button>
+              </>
+            ) : null}
             <Link href="/accounts" className="btn-primary btn-sm">Receive Payment</Link>
           </>
         }
       >
-        <div className="p-4">
+        <div id="customer-ledger-print" className="p-4">
           {activeLedger.length === 0 ? (
             <div className="py-8 text-center text-[13px] text-ink-400">No ledger transactions recorded yet for this customer.</div>
           ) : (

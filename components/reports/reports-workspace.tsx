@@ -6,6 +6,7 @@ import { StatCard } from "@/components/ui";
 import { toast } from "@/components/ui/toast";
 import { formatDate, todayIST } from "@/lib/dates";
 import { inr, num } from "@/lib/money";
+import { downloadPdf } from "@/lib/pdf";
 
 export type ReportSummary = {
   invoice_count: number;
@@ -253,6 +254,12 @@ export function ReportsWorkspace({
           <button className="btn-outline" onClick={() => window.print()}>
             <Printer className="h-4 w-4" /> Print
           </button>
+          <button
+            className="btn-outline"
+            onClick={() => void downloadPdf("report-sheet-pdf", `report-${from || "all"}-${to || "all"}.pdf`)}
+          >
+            <Download className="h-4 w-4" /> Download PDF
+          </button>
           <button className="btn-primary" onClick={exportExcel}>
             <FileSpreadsheet className="h-4 w-4" /> Download Excel
           </button>
@@ -320,7 +327,7 @@ export function ReportsWorkspace({
       </form>
 
       <div className="print-preview-scroll">
-        <div className="report-sheet">
+        <div id="report-sheet-pdf" className="report-sheet">
           <h1>{company.name}</h1>
           <div className="report-sub">
             {[company.city, company.state].filter(Boolean).join(", ")}

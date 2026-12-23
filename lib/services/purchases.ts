@@ -29,7 +29,7 @@ export type PurchaseInput = {
   supplierInvoiceNo?: string;
   supplierInvoiceDate?: string;
   purchaseDate: string;
-  supplyType?: "intra" | "inter";
+  supplyType?: "none" | "intra" | "inter";
   paymentMode?: string;
   paidAmount?: number;
   remarks?: string;
@@ -44,7 +44,7 @@ export async function savePurchase(session: Session, input: PurchaseInput) {
     throw new ServiceError("Add at least one product to the purchase.", 400);
   }
 
-  const supplyType = input.supplyType === "inter" ? "inter" : "intra";
+  const supplyType = input.supplyType === "none" ? "none" : input.supplyType === "inter" ? "inter" : "intra";
   let totalPairs = d(0);
 
   const calcItems = input.items.map((item) => {
@@ -57,8 +57,8 @@ export async function savePurchase(session: Session, input: PurchaseInput) {
       quantity: item.quantity,
       rate: item.purchaseRate,
       discountPercent: item.discountPercent ?? 0,
-      gstRate: item.gstRate,
-      supplyType,
+      gstRate: supplyType === "none" ? 0 : item.gstRate,
+      supplyType: supplyType === "inter" ? "inter" : "intra",
       unitFactor: 1,
     });
     return { item, calc };

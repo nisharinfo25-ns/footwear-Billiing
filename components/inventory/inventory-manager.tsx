@@ -18,6 +18,7 @@ import { Badge, EmptyState, Spinner } from "@/components/ui";
 import { toast } from "@/components/ui/toast";
 import { formatDate, todayIST } from "@/lib/dates";
 import { inr, num } from "@/lib/money";
+import { downloadPdf } from "@/lib/pdf";
 
 export type InventoryVariant = {
   id: string;
@@ -264,6 +265,13 @@ export function InventoryManager({
           <p className="page-subtitle">Article-grouped footwear inventory with colour &amp; size-wise pair breakdown and movement audit.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="btn-outline btn-sm"
+            onClick={() => void downloadPdf("inventory-stock-table", `available-stock-${todayIST()}.pdf`)}
+          >
+            <Download className="h-3.5 w-3.5" /> PDF
+          </button>
           <button type="button" className="btn-outline btn-sm" onClick={exportExcel}>
             <Download className="h-3.5 w-3.5" /> Excel
           </button>
@@ -312,7 +320,7 @@ export function InventoryManager({
             {filtered.length === 0 ? (
               <EmptyState icon={<PackageSearch className="h-5 w-5" />} title="No inventory items found" description="Adjust filters or record a purchase to add stock." />
             ) : (
-              <div className="table-wrap">
+              <div id="inventory-stock-table" className="table-wrap">
                 <table className="data-table">
                   <thead>
                     <tr>
@@ -395,7 +403,7 @@ export function InventoryManager({
           {movements.length === 0 ? (
             <EmptyState icon={<History className="h-5 w-5" />} title="No stock movements recorded" description="Opening stock, purchases, sales, and adjustments appear here." />
           ) : (
-            <div className="table-wrap">
+            <div id="inventory-stock-table" className="table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>

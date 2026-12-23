@@ -142,6 +142,8 @@ export async function saveInvoice(session: Session, input: InvoiceInput): Promis
         id: input.id ?? null,
         idempotencyKey: input.idempotencyKey,
         status: input.status === "draft" ? "draft" : "issued",
+        billType: input.billType ?? "sales_bill",
+        linkedSalesId: input.linkedSalesId ?? null,
         invoiceDate: input.invoiceDate,
         ewayPlan: input.ewayPlan || "none",
         paymentType: input.paymentType,

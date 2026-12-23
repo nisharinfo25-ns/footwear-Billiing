@@ -9,6 +9,7 @@ import { toast } from "@/components/ui/toast";
 import { INDIAN_STATES } from "@/lib/constants";
 import { formatDate, todayIST } from "@/lib/dates";
 import { inr, num } from "@/lib/money";
+import { downloadPdf } from "@/lib/pdf";
 
 export type SupplierRow = {
   id: string;
@@ -393,14 +394,49 @@ export function SuppliersManager({
           <>
             <button className="btn-outline btn-sm" onClick={() => setLedgerSupplier(null)}>Close</button>
             {ledgerSupplier ? (
-              <button className="btn-primary btn-sm" onClick={() => { const s = ledgerSupplier; setLedgerSupplier(null); openPayment(s); }}>
-                Make Payment
-              </button>
+              <>
+                <button
+                  className="btn-outline btn-sm"
+                  onClick={async () => {
+                    const XLSX = await import("xlsx");
+                    const ws = XLSX.utils.json_to_sheet(
+                      activeLedger.map((e) => ({
+                        Date: formatDate(e.entry_date),
+                        Type: e.entry_type,
+                        Reference: e.reference_no || "-",
+                        Description: e.description || "-",
+                        Payable_Increase: num(e.payable_increase),
+                        Payable_Reduction: num(e.payable_reduction),
+                        Balance: e.running,
+                      })),
+                    );
+                    const wb = XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(wb, ws, "Supplier Ledger");
+                    XLSX.writeFile(wb, `supplier-ledger-${ledgerSupplier.name.replace(/\s+/g, "-")}.xlsx`);
+                  }}
+                >
+                  Excel
+                </button>
+                <button
+                  className="btn-outline btn-sm"
+                  onClick={() =>
+                    void downloadPdf(
+                      "supplier-ledger-print",
+                      `supplier-ledger-${ledgerSupplier.name.replace(/\s+/g, "-")}.pdf`,
+                    )
+                  }
+                >
+                  PDF
+                </button>
+                <button className="btn-primary btn-sm" onClick={() => { const s = ledgerSupplier; setLedgerSupplier(null); openPayment(s); }}>
+                  Make Payment
+                </button>
+              </>
             ) : null}
           </>
         }
       >
-        <div className="p-4">
+        <div id="supplier-ledger-print" className="p-4">
           {activeLedger.length === 0 ? (
             <div className="py-8 text-center text-[13px] text-ink-400">No ledger transactions recorded yet for this supplier.</div>
           ) : (

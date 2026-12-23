@@ -35,7 +35,7 @@ export type PurchaseRow = {
   supplier_invoice_date: string | null;
   purchase_date: string;
   status: string;
-  supply_type: "intra" | "inter";
+  supply_type: "none" | "intra" | "inter";
   payment_mode: string;
   total_pairs: string | number;
   taxable_total: string | number;
@@ -102,7 +102,8 @@ export function PurchasesManager({
   const [supplierInvNo, setSupplierInvNo] = useState("");
   const [supplierInvDate, setSupplierInvDate] = useState(todayIST());
   const [purchaseDate, setPurchaseDate] = useState(todayIST());
-  const [supplyType, setSupplyType] = useState<"intra" | "inter">("intra");
+  const [supplyType, setSupplyType] = useState<"none" | "intra" | "inter">("intra");
+  const [supplierDropOpen, setSupplierDropOpen] = useState(false);
   const [paymentMode, setPaymentMode] = useState("credit");
   const [paidAmount, setPaidAmount] = useState("0");
   const [remarks, setRemarks] = useState("");
@@ -268,8 +269,8 @@ export function PurchasesManager({
         quantity: l.quantity,
         rate: l.purchaseRate,
         discountPercent: l.discountPercent,
-        gstRate: l.gstRate,
-        supplyType,
+        gstRate: supplyType === "none" ? "0" : l.gstRate,
+        supplyType: supplyType === "inter" ? "inter" : "intra",
         unitFactor: 1,
       }),
     );
@@ -460,7 +461,7 @@ export function PurchasesManager({
         setSupplierInvNo(data.supplier_invoice_no ?? "");
         setSupplierInvDate(data.supplier_invoice_date ?? todayIST());
         setPurchaseDate(data.purchase_date ?? todayIST());
-        setSupplyType(data.supply_type === "inter" ? "inter" : "intra");
+        setSupplyType(data.supply_type === "none" ? "none" : data.supply_type === "inter" ? "inter" : "intra");
         setPaymentMode(data.payment_mode ?? "credit");
         setPaidAmount(String(data.paid_amount ?? 0));
         setRemarks(data.remarks ?? "");
@@ -727,32 +728,78 @@ export function PurchasesManager({
                 </button>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="label">Supplier *</label>
-                  <select
-                    className="select"
-                    value={supplierId}
+                <div className="relative">
+                  <label className="label">Supplier Name *</label>
+                  <input
+                    className="input"
+                    placeholder="Search existing or type new supplier name..."
+                    value={supplierName}
+                    onFocus={() => setSupplierDropOpen(true)}
                     onChange={(e) => {
-                      const sup = suppliers.find((s) => s.id === e.target.value);
-                      setSupplierId(e.target.value);
-                      if (sup) {
-                        setSupplierName(sup.name);
-                        setSupplierGstin(sup.gstin ?? "");
-                        if (sup.state_code) setSupplyType(sup.state_code === companyStateCode ? "intra" : "inter");
+                      const val = e.target.value;
+                      setSupplierName(val);
+                      const exact = suppliers.find((s) => s.name.toLowerCase() === val.trim().toLowerCase());
+                      if (exact) {
+                        setSupplierId(exact.id);
+                        setSupplierGstin(exact.gstin ?? "");
+                        if (exact.state_code && supplyType !== "none") {
+                          setSupplyType(exact.state_code === companyStateCode ? "intra" : "inter");
+                        }
+                      } else {
+                        setSupplierId("");
                       }
+                      setSupplierDropOpen(true);
                     }}
-                  >
-                    <option value="">Select supplier...</option>
-                    {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
+                  />
+                  {supplierDropOpen ? (
+                    <div className="absolute left-0 right-0 z-20 mt-1 max-h-48 overflow-y-auto rounded-md border border-ink-200 bg-white shadow-lg">
+                      {suppliers
+                        .filter((s) => !supplierName.trim() || s.name.toLowerCase().includes(supplierName.trim().toLowerCase()))
+                        .slice(0, 12)
+                        .map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            className="flex w-full items-center justify-between border-b border-ink-100 px-3 py-1.5 text-left text-[12px] hover:bg-gold-50"
+                            onClick={() => {
+                              setSupplierId(s.id);
+                              setSupplierName(s.name);
+                              setSupplierGstin(s.gstin ?? "");
+                              if (s.state_code && supplyType !== "none") {
+                                setSupplyType(s.state_code === companyStateCode ? "intra" : "inter");
+                              }
+                              setSupplierDropOpen(false);
+                            }}
+                          >
+                            <span className="font-medium text-ink-900">{s.name}</span>
+                            <span className="text-[10.5px] text-ink-400">{s.gstin || "Unregistered"}</span>
+                          </button>
+                        ))}
+                      {supplierName.trim() && !suppliers.some((s) => s.name.toLowerCase() === supplierName.trim().toLowerCase()) ? (
+                        <div className="px-3 py-1.5 text-[11px] text-blue-700 bg-blue-50">
+                          New supplier &ldquo;{supplierName.trim()}&rdquo; will be auto-created on Save.
+                        </div>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="w-full px-3 py-1 text-right text-[10.5px] text-ink-400 hover:bg-ink-50"
+                        onClick={() => setSupplierDropOpen(false)}
+                      >
+                        Close
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
                 <div><label className="label">Supplier Invoice No.</label><input className="input" value={supplierInvNo} onChange={(e) => setSupplierInvNo(e.target.value)} /></div>
                 <div><label className="label">Supplier Invoice Date</label><input type="date" className="input" value={supplierInvDate} onChange={(e) => setSupplierInvDate(e.target.value)} /></div>
                 <div><label className="label">Purchase Date *</label><input type="date" className="input" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} /></div>
-                <div><label className="label">Supplier GSTIN</label><input className="input uppercase" maxLength={15} value={supplierGstin} onChange={(e) => setSupplierGstin(e.target.value.toUpperCase())} /></div>
+                {supplyType !== "none" ? (
+                  <div><label className="label">Supplier GSTIN</label><input className="input uppercase" maxLength={15} value={supplierGstin} onChange={(e) => setSupplierGstin(e.target.value.toUpperCase())} /></div>
+                ) : null}
                 <div>
                   <label className="label">Tax Supply Type</label>
-                  <select className="select" value={supplyType} onChange={(e) => setSupplyType(e.target.value as "intra" | "inter")}>
+                  <select className="select" value={supplyType} onChange={(e) => setSupplyType(e.target.value as "none" | "intra" | "inter")}>
+                    <option value="none">None (No GST)</option>
                     <option value="intra">Intra-State (CGST + SGST)</option>
                     <option value="inter">Inter-State (IGST)</option>
                   </select>
@@ -905,8 +952,10 @@ export function PurchasesManager({
               <h2 className="card-title mb-3">Purchase Summary</h2>
               <div className="space-y-1.5 text-[12.5px]">
                 <div className="flex justify-between"><span className="text-ink-500">Total Pairs</span><span className="font-semibold">{calc.totalPairs}</span></div>
-                <div className="flex justify-between"><span className="text-ink-500">Taxable Amount</span><span>{inr(calc.totals.taxableTotal)}</span></div>
-                <div className="flex justify-between"><span className="text-ink-500">GST Total</span><span>{inr(calc.totals.gstTotal)}</span></div>
+                <div className="flex justify-between"><span className="text-ink-500">{supplyType === "none" ? "Subtotal" : "Taxable Amount"}</span><span>{inr(calc.totals.taxableTotal)}</span></div>
+                {supplyType !== "none" ? (
+                  <div className="flex justify-between"><span className="text-ink-500">GST Total</span><span>{inr(calc.totals.gstTotal)}</span></div>
+                ) : null}
                 <div className="flex justify-between"><span className="text-ink-500">Round Off</span><span>{inr(calc.totals.roundOff)}</span></div>
                 <div className="flex justify-between border-t border-ink-200 pt-2 text-[14px] font-bold">
                   <span>Net Purchase</span><span>{inr(calc.totals.grandTotal)}</span>

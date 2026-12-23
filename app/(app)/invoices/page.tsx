@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { ArrowRight, Download, FilePlus2, ReceiptText, Search, Truck } from "lucide-react";
+import { ArrowRight, Download, FilePlus2, ReceiptText, Search } from "lucide-react";
 import { getSession } from "@/lib/auth/session";
 import { query, queryOne } from "@/lib/db";
 import { Badge, EmptyState, PageHeader, StatCard } from "@/components/ui";
-import { EWAY_STATUS_LABELS, PAYMENT_STATUS_LABELS } from "@/lib/constants";
+import { PAYMENT_STATUS_LABELS } from "@/lib/constants";
 import { formatDate } from "@/lib/dates";
 import { inr, num } from "@/lib/money";
 import { escapeLike } from "@/lib/validation";
@@ -253,14 +253,6 @@ export default async function InvoicesPage({
             <option value="unpaid">Unpaid</option>
             <option value="credit">Credit</option>
           </select>
-          <select name="eway" defaultValue={eway} className="select">
-            <option value="all">All e-way</option>
-            <option value="not_required">Not required</option>
-            <option value="transport_pending">Transport pending</option>
-            <option value="ready_to_generate">Ready to generate</option>
-            <option value="demo_generated">Demo generated</option>
-            <option value="demo_cancelled">Demo cancelled</option>
-          </select>
           <input type="date" name="from" defaultValue={from} className="input" title="From date" />
           <input type="date" name="to" defaultValue={to} className="input" title="To date" />
         </div>
@@ -294,7 +286,6 @@ export default async function InvoicesPage({
                     <th className="text-right">Total</th>
                     <th className="text-right">Due</th>
                     <th>Payment</th>
-                    <th>E-Way</th>
                     <th>By</th>
                     <th></th>
                   </tr>
@@ -317,12 +308,6 @@ export default async function InvoicesPage({
                       <td>
                         <Badge tone={row.payment_status === "paid" ? "success" : row.payment_status === "partial" ? "warning" : "danger"}>
                           {PAYMENT_STATUS_LABELS[row.payment_status] ?? row.payment_status}
-                        </Badge>
-                      </td>
-                      <td>
-                        <Badge tone={row.eway_status === "demo_generated" ? "success" : row.eway_status === "not_required" ? "neutral" : row.eway_status === "demo_cancelled" ? "neutral" : "warning"}>
-                          {row.eway_status === "demo_generated" ? <Truck className="h-3 w-3" /> : null}
-                          {EWAY_STATUS_LABELS[row.eway_status] ?? row.eway_status}
                         </Badge>
                       </td>
                       <td className="max-w-[110px] truncate text-[11.5px] text-ink-500">{row.created_by_name ?? "-"}</td>

@@ -73,7 +73,7 @@ create table if not exists public.purchases (
   supplier_invoice_date date,
   purchase_date date not null default current_date,
   status text not null default 'recorded' check (status in ('draft','recorded','cancelled')),
-  supply_type text not null default 'intra' check (supply_type in ('intra','inter')),
+  supply_type text not null default 'intra' check (supply_type in ('none','intra','inter')),
   payment_mode text not null default 'credit',
   total_pairs numeric(12,3) not null default 0,
   subtotal numeric(14,2) not null default 0,
@@ -537,6 +537,7 @@ declare
   v_paid_at date := coalesce(nullif(p_payload->>'paidAt', '')::date, current_date);
   v_idem text := nullif(trim(p_payload->>'idempotencyKey'), '');
   v_purchase record;
+  v_purchase_no text := null;
   v_payment_id uuid;
   v_paid numeric(14,2);
   v_bal numeric(14,2);
@@ -560,13 +561,14 @@ begin
     if v_amount > (v_purchase.balance_due + 0.01) then
       raise exception 'Outstanding balance on this purchase is %', v_purchase.balance_due;
     end if;
+    v_purchase_no := v_purchase.purchase_number;
   end if;
 
   insert into public.supplier_payments (company_id, supplier_id, purchase_id, amount, method, reference, paid_at, source, notes, idempotency_key, created_by)
   values (v_profile.company_id, v_supplier_id, v_purchase_id, v_amount, v_method, nullif(p_payload->>'reference', ''), v_paid_at, 'manual', nullif(p_payload->>'notes', ''), v_idem, v_profile.id)
   returning id into v_payment_id;
 
-  if v_purchase.id is not null then
+  if v_purchase_id is not null then
     v_paid := round(v_purchase.paid_amount + v_amount, 2);
     v_bal := round(greatest(v_purchase.grand_total - v_paid, 0), 2);
     v_pstatus := case when v_bal <= 0.005 then 'paid' when v_paid > 0 then 'partial' else 'unpaid' end;
@@ -574,7 +576,7 @@ begin
   end if;
 
   insert into public.supplier_ledger_entries (company_id, supplier_id, entry_date, entry_type, reference_id, reference_no, description, payable_increase, payable_reduction, created_by)
-  values (v_profile.company_id, v_supplier_id, v_paid_at, 'payment', v_payment_id, coalesce(nullif(p_payload->>'reference', ''), v_purchase.purchase_number, 'PAY'),
+  values (v_profile.company_id, v_supplier_id, v_paid_at, 'payment', v_payment_id, coalesce(nullif(p_payload->>'reference', ''), v_purchase_no, 'PAY'),
     coalesce(nullif(p_payload->>'notes', ''), 'Supplier payment (' || v_method || ')'), 0, v_amount, v_profile.id);
 
   return jsonb_build_object('id', v_payment_id, 'duplicate', false);

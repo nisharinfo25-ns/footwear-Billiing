@@ -50,6 +50,8 @@ export default async function AccountsPage({
   let payments: PaymentRow[] = [];
   let expenses: ExpenseRow[] = [];
   let supplierPayments: Array<{ id: string; amount: string; method: string; paid_at: string; reference: string | null; notes: string | null; supplier_name: string | null }> = [];
+  let transfers: any[] = [];
+  let closings: any[] = [];
   let outstanding: OutstandingInvoice[] = [];
   let customers: AccountCustomer[] = [];
   let stats: { received: string; receipts: number; paid_invoices: number } | null = null;
@@ -141,6 +143,35 @@ export default async function AccountsPage({
       notes: spRow.notes ?? null,
       supplier_name: spRow.supplier?.name ?? null,
     }));
+
+    const [trRes, clRes] = await Promise.all([
+      (async () => {
+        try {
+          return await supabase
+            .from("cash_bank_transfers")
+            .select("*")
+            .eq("company_id", companyId)
+            .order("transfer_date", { ascending: false })
+            .limit(200);
+        } catch {
+          return { data: [] };
+        }
+      })(),
+      (async () => {
+        try {
+          return await supabase
+            .from("daily_closings")
+            .select("*")
+            .eq("company_id", companyId)
+            .order("closing_date", { ascending: false })
+            .limit(60);
+        } catch {
+          return { data: [] };
+        }
+      })(),
+    ]);
+    transfers = (trRes as any)?.data ?? [];
+    closings = (clRes as any)?.data ?? [];
 
     payments = (payRes.data ?? []).map((p: any) => ({
       id: p.id,
@@ -280,6 +311,8 @@ export default async function AccountsPage({
       payments={payments}
       expenses={expenses}
       supplierPayments={supplierPayments}
+      transfers={transfers}
+      closings={closings}
       outstanding={outstanding}
       customers={customers}
       from={from}

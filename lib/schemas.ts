@@ -37,6 +37,8 @@ export const transportSchema = z.object({
 export const invoiceInputSchema = z.object({
   id: z.string().uuid().optional().nullable(),
   status: z.enum(["draft", "issued"]),
+  billType: z.enum(["sales_bill", "gst_invoice"]).optional().default("sales_bill"),
+  linkedSalesId: z.string().uuid().optional().nullable(),
   idempotencyKey: z.string().trim().min(8).max(120),
   invoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Select a valid invoice date."),
   customer: z.object({

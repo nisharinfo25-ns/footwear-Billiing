@@ -210,6 +210,9 @@ export function BillingWorkspace({
   const [activeTab, setActiveTab] = useState<"sales" | "gst" | "drafts" | "history">(
     draft ? "sales" : initialTab,
   );
+  const isGstMode = activeTab === "gst";
+  const isBillEntry = activeTab === "sales" || activeTab === "gst";
+  const [linkedSalesId, setLinkedSalesId] = useState<string | null>(null);
   const unitOptions = Array.from(new Set(["pairs", units.box || "box", units.carton || "carton"]));
 
   const [invoiceDate, setInvoiceDate] = useState(draft?.invoiceDate ?? todayIST());
@@ -310,13 +313,13 @@ export function BillingWorkspace({
           quantity: line.qty,
           rate: line.rate,
           discountPercent: line.discount,
-          gstRate: line.gst,
+          gstRate: isGstMode ? line.gst : "0",
           supplyType,
           unitFactor: line.unit === (units.box || "box") ? 12 : line.unit === (units.carton || "carton") ? 120 : 1,
         });
         return { line, calc };
       }),
-    [lines, supplyType, units.box, units.carton],
+    [lines, supplyType, isGstMode, units.box, units.carton],
   );
 
   const totals = useMemo(
@@ -464,6 +467,20 @@ export function BillingWorkspace({
     }
   }, [lines]);
 
+  const displayedResults = useMemo(() => {
+    if (!isGstMode) return results;
+    const byProduct = new Map<string, ProductSearchRow>();
+    for (const r of results) {
+      const existing = byProduct.get(r.product_id);
+      if (!existing) {
+        byProduct.set(r.product_id, { ...r, stock_quantity: Number(r.stock_quantity ?? 0) });
+      } else {
+        existing.stock_quantity = Number(existing.stock_quantity ?? 0) + Number(r.stock_quantity ?? 0);
+      }
+    }
+    return Array.from(byProduct.values());
+  }, [results, isGstMode]);
+
   function addProduct(row: ProductSearchRow) {
     if (addingGuardRef.current) return;
     addingGuardRef.current = true;
@@ -472,7 +489,9 @@ export function BillingWorkspace({
     }, 100);
 
     const unit = row.unit || "pairs";
-    const existing = lines.find((line) => line.variantId === row.variant_id);
+    const existing = isGstMode
+      ? lines.find((line) => line.productId === row.product_id && !line.variantId)
+      : lines.find((line) => line.variantId === row.variant_id);
     if (existing) {
       pendingFocusKeyRef.current = existing.key;
       setLines((prev) =>
@@ -481,7 +500,10 @@ export function BillingWorkspace({
         ),
       );
     } else {
-      const nextLine = lineFromProduct(row, unit);
+      const baseLine = lineFromProduct(row, unit);
+      const nextLine: Line = isGstMode
+        ? { ...baseLine, variantId: null, size: "", colour: "" }
+        : baseLine;
       pendingFocusKeyRef.current = nextLine.key;
       setLines((prev) => [...prev, nextLine]);
     }
@@ -532,6 +554,8 @@ export function BillingWorkspace({
     return {
       id: draftId,
       status,
+      billType: isGstMode ? "gst_invoice" : "sales_bill",
+      linkedSalesId: isGstMode ? linkedSalesId : null,
       idempotencyKey: idemKey,
       invoiceDate,
       customer: {
@@ -588,7 +612,7 @@ export function BillingWorkspace({
         unit: line.unit,
         rate: Number(line.rate) || 0,
         discountPercent: Number(line.discount) || 0,
-        gstRate: Number(line.gst) || 0,
+        gstRate: isGstMode ? Number(line.gst) || 0 : 0,
       })),
     };
   }
@@ -676,7 +700,7 @@ export function BillingWorkspace({
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setSearchOpen(true);
-      setActiveResult((prev) => Math.min(prev + 1, Math.max(results.length - 1, 0)));
+      setActiveResult((prev) => Math.min(prev + 1, Math.max(displayedResults.length - 1, 0)));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setActiveResult((prev) => Math.max(prev - 1, 0));
@@ -687,7 +711,7 @@ export function BillingWorkspace({
         setSearchOpen(true);
         return;
       }
-      const row = results[activeResult];
+      const row = displayedResults[activeResult];
       if (row) addProduct(row);
     } else if (event.key === "Escape") {
       setSearchOpen(false);
@@ -716,17 +740,17 @@ export function BillingWorkspace({
         setActiveTab("drafts");
       } else if (e.key === "F7") {
         e.preventDefault();
-        if (activeTab === "sales") void save("draft", true);
+        if (isBillEntry) void save("draft", true);
       } else if (e.key === "F8") {
         e.preventDefault();
-        setActiveTab("sales");
+        if (!isBillEntry) setActiveTab("sales");
         focusAndSelect(amountReceivedRef.current);
       } else if (e.key === "F9") {
         e.preventDefault();
-        if (activeTab === "sales") void save("issued");
+        if (isBillEntry) void save("issued");
       } else if (e.key === "F10") {
         e.preventDefault();
-        if (activeTab === "sales") void save("issued", true);
+        if (isBillEntry) void save("issued", true);
       } else if (e.key === "Escape") {
         setSearchOpen(false);
         setCustomerOpen(false);
@@ -748,7 +772,7 @@ export function BillingWorkspace({
             {companyName} · Keyboard-first: F2 New · F3 Product · F4 Customer · F7 Quotation PDF · F9 Complete · F10 Print
           </p>
         </div>
-        {activeTab === "sales" ? (
+        {isBillEntry ? (
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className="btn-outline btn-sm" onClick={clearBill} disabled={busy !== null}>
               Clear Bill (F2)
@@ -811,7 +835,6 @@ export function BillingWorkspace({
         ))}
       </div>
 
-      {activeTab === "gst" ? <GstInvoiceTab initialSales={initialSales} /> : null}
       {activeTab === "drafts" ? (
         <DraftsQuotationsTab
           initialDrafts={initialDrafts}
@@ -821,8 +844,76 @@ export function BillingWorkspace({
         />
       ) : null}
       {activeTab === "history" ? <BillHistoryTab initialBills={initialSales} /> : null}
-      {activeTab === "sales" ? (
+      {isBillEntry ? (
         <>
+          {isGstMode ? (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-2 text-[12px] text-blue-950">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold">GST Invoice (Product-wise):</span>
+                <span>Enter product total quantity without mandatory size selection, or link an existing Sales Bill:</span>
+              </div>
+              <select
+                className="select h-8 w-64 text-[12px]"
+                value={linkedSalesId ?? ""}
+                onChange={async (e) => {
+                  const sid = e.target.value;
+                  if (!sid) {
+                    setLinkedSalesId(null);
+                    return;
+                  }
+                  const res = await fetch(`/api/invoices?id=${sid}`);
+                  const inv = await res.json().catch(() => null);
+                  if (!res.ok || !inv) {
+                    toast("Could not load selected Sales Bill.", "error");
+                    return;
+                  }
+                  setLinkedSalesId(sid);
+                  setCustomer({
+                    id: inv.customer_id,
+                    name: inv.customer_name || "",
+                    gstin: inv.customer_gstin || "",
+                    phone: inv.customer_phone || "",
+                    email: inv.customer_email || "",
+                    billingAddress: inv.billing_address || "",
+                    shippingAddress: inv.shipping_address || "",
+                    state: inv.billing_state || "",
+                    stateCode: inv.billing_state_code || "",
+                    pin: inv.billing_pin_code || "",
+                  });
+                  if (inv.place_of_supply_code) setPlaceOfSupplyCode(inv.place_of_supply_code);
+                  setLines(
+                    (inv.items ?? []).map((item: any, idx: number) => ({
+                      key: `linked-${idx}-${Date.now()}`,
+                      productId: item.product_id,
+                      variantId: item.variant_id,
+                      name: item.description,
+                      article: item.article_number || "",
+                      hsn: item.hsn_code || "6402",
+                      size: item.size || "",
+                      colour: item.colour || "",
+                      mrp: String(item.mrp ?? 0),
+                      qty: String(item.quantity ?? 0),
+                      unit: item.unit || "pairs",
+                      rate: String(item.rate ?? 0),
+                      discount: String(item.discount_percent ?? 0),
+                      gst: String(item.gst_rate || 12),
+                      stock: null,
+                    })),
+                  );
+                  toast(`Linked Sales Bill ${inv.invoice_number} (no duplicate stock deduction).`);
+                }}
+              >
+                <option value="">New GST Invoice (standalone)</option>
+                {initialSales
+                  .filter((s) => s.status === "issued")
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      Link {s.invoice_number} · {s.customer_name} ({inr(s.grand_total)})
+                    </option>
+                  ))}
+              </select>
+            </div>
+          ) : null}
 
       {!companyConfigured && !isDemo ? (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-[12.5px] text-amber-900">
@@ -957,16 +1048,18 @@ export function BillingWorkspace({
                     onChange={(event) => setCustomer({ ...customer, phone: event.target.value })}
                   />
                 </div>
-                <div>
-                  <label className="label">GSTIN</label>
-                  <input
-                    className="input uppercase"
-                    maxLength={15}
-                    value={customer.gstin}
-                    onChange={(event) => setCustomer({ ...customer, gstin: event.target.value.toUpperCase() })}
-                    placeholder="Unregistered if blank"
-                  />
-                </div>
+                {isGstMode ? (
+                  <div>
+                    <label className="label">GSTIN</label>
+                    <input
+                      className="input uppercase"
+                      maxLength={15}
+                      value={customer.gstin}
+                      onChange={(event) => setCustomer({ ...customer, gstin: event.target.value.toUpperCase() })}
+                      placeholder="Unregistered (B2C) if blank"
+                    />
+                  </div>
+                ) : null}
                 <div>
                   <label className="label">State</label>
                   <select
@@ -989,25 +1082,27 @@ export function BillingWorkspace({
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="label">Place of supply *</label>
-                  <select
-                    className="select"
-                    value={placeOfSupplyCode}
-                    onChange={(event) => setPlaceOfSupplyCode(event.target.value)}
-                  >
-                    {INDIAN_STATES.map((state) => (
-                      <option key={state.code} value={state.code}>
-                        {state.name} ({state.code})
-                      </option>
-                    ))}
-                  </select>
-                  <div className="mt-1 text-[10.5px] text-ink-400">
-                    {supplyType === "intra"
-                      ? "Intra-state supply: CGST + SGST will be applied."
-                      : "Inter-state supply: IGST will be applied."}
+                {isGstMode ? (
+                  <div>
+                    <label className="label">Place of supply *</label>
+                    <select
+                      className="select"
+                      value={placeOfSupplyCode}
+                      onChange={(event) => setPlaceOfSupplyCode(event.target.value)}
+                    >
+                      {INDIAN_STATES.map((state) => (
+                        <option key={state.code} value={state.code}>
+                          {state.name} ({state.code})
+                        </option>
+                      ))}
+                    </select>
+                    <div className="mt-1 text-[10.5px] text-ink-400">
+                      {supplyType === "intra"
+                        ? "Intra-state supply: CGST + SGST will be applied."
+                        : "Inter-state supply: IGST will be applied."}
+                    </div>
                   </div>
-                </div>
+                ) : null}
                 <div>
                   <label className="label">Billing address</label>
                   <textarea
@@ -1073,7 +1168,7 @@ export function BillingWorkspace({
               </div>
               {searchOpen && productQuery.trim() ? (
                 <div className="absolute left-3 right-3 z-30 mt-1 max-h-80 overflow-y-auto rounded-md border border-ink-200 bg-white shadow-xl">
-                  {results.length === 0 ? (
+                  {displayedResults.length === 0 ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 text-[12px] text-ink-500">
                       {searchError ? (
                         <span className="text-red-600">{searchError}</span>
@@ -1096,9 +1191,9 @@ export function BillingWorkspace({
                       )}
                     </div>
                   ) : (
-                    results.map((row, index) => (
+                    displayedResults.map((row, index) => (
                       <button
-                        key={row.variant_id}
+                        key={isGstMode ? row.product_id : row.variant_id}
                         type="button"
                         className={`flex w-full items-center justify-between gap-3 border-b border-ink-100 px-3 py-2 text-left last:border-b-0 ${
                           index === activeResult ? "bg-gold-50" : "hover:bg-ink-50"
@@ -1111,7 +1206,9 @@ export function BillingWorkspace({
                             {row.name} <span className="font-normal text-ink-400">· {row.article_number}</span>
                           </span>
                           <span className="block truncate text-[10.5px] text-ink-400">
-                            HSN {row.hsn_code} · Size {row.size || "-"} · {row.colour || "-"} · GST {Number(row.gst_rate)}%
+                            {isGstMode
+                              ? `Product-wise · HSN ${row.hsn_code} · GST ${Number(row.gst_rate)}%`
+                              : `Size ${row.size || "-"} · ${row.colour || "-"}`}
                           </span>
                         </span>
                         <span className="flex shrink-0 items-center gap-3 text-right">
@@ -1148,12 +1245,12 @@ export function BillingWorkspace({
                     <tr className="bg-ink-50/70 text-[10px] uppercase tracking-wide text-ink-500">
                       <th className="border-b border-ink-200 px-2 py-2">#</th>
                       <th className="border-b border-ink-200 px-2 py-2">Item</th>
-                      <th className="border-b border-ink-200 px-1 py-2">HSN</th>
+                      {isGstMode ? <th className="border-b border-ink-200 px-1 py-2">HSN</th> : null}
                       <th className="border-b border-ink-200 px-1 py-2">Qty</th>
                       <th className="border-b border-ink-200 px-1 py-2">Unit</th>
                       <th className="border-b border-ink-200 px-1 py-2">Rate</th>
                       <th className="border-b border-ink-200 px-1 py-2">Disc %</th>
-                      <th className="border-b border-ink-200 px-1 py-2">GST %</th>
+                      {isGstMode ? <th className="border-b border-ink-200 px-1 py-2">GST %</th> : null}
                       <th className="border-b border-ink-200 px-2 py-2 text-right">Amount</th>
                       <th className="border-b border-ink-200 px-1 py-2" />
                     </tr>
@@ -1167,7 +1264,9 @@ export function BillingWorkspace({
                           <td className="border-b border-ink-100 px-2 py-2">
                             <div className="max-w-[240px] truncate font-semibold text-ink-800">{line.name}</div>
                             <div className="text-[10px] text-ink-400">
-                              {line.article} · {line.size || "-"} / {line.colour || "-"}
+                              {line.article}
+                              {!isGstMode ? ` · ${line.size || "-"} / ${line.colour || "-"}` : " · Product-wise"}
+                              {` · MRP ₹${plainINR(line.mrp)}`}
                             </div>
                             {overStock ? (
                               <div className="mt-0.5 flex items-center gap-1 text-[10px] font-semibold text-amber-700">
@@ -1175,13 +1274,15 @@ export function BillingWorkspace({
                               </div>
                             ) : null}
                           </td>
-                          <td className="border-b border-ink-100 px-1 py-2">
-                            <input
-                              className="input h-8 w-[64px] px-1.5 text-[11px]"
-                              value={line.hsn}
-                              onChange={(event) => updateLine(line.key, { hsn: event.target.value })}
-                            />
-                          </td>
+                          {isGstMode ? (
+                            <td className="border-b border-ink-100 px-1 py-2">
+                              <input
+                                className="input h-8 w-[64px] px-1.5 text-[11px]"
+                                value={line.hsn}
+                                onChange={(event) => updateLine(line.key, { hsn: event.target.value })}
+                              />
+                            </td>
+                          ) : null}
                           <td className="border-b border-ink-100 px-1 py-2">
                             <input
                               ref={(el) => setLineRef(line.key, "qty", el)}
@@ -1258,22 +1359,26 @@ export function BillingWorkspace({
                               }}
                             />
                           </td>
-                          <td className="border-b border-ink-100 px-1 py-2">
-                            <input
-                              type="number"
-                              min="0"
-                              max="50"
-                              step="0.01"
-                              className="input h-8 w-[62px] px-1.5 text-[11px]"
-                              value={line.gst}
-                              onChange={(event) => updateLine(line.key, { gst: event.target.value })}
-                            />
-                          </td>
+                          {isGstMode ? (
+                            <td className="border-b border-ink-100 px-1 py-2">
+                              <input
+                                type="number"
+                                min="0"
+                                max="50"
+                                step="0.01"
+                                className="input h-8 w-[62px] px-1.5 text-[11px]"
+                                value={line.gst}
+                                onChange={(event) => updateLine(line.key, { gst: event.target.value })}
+                              />
+                            </td>
+                          ) : null}
                           <td className="border-b border-ink-100 px-2 py-2 text-right">
                             <div className="font-semibold text-ink-800">₹{plainINR(calc.lineTotal)}</div>
-                            <div className="text-[9.5px] text-ink-400">
-                              Tax ₹{plainINR(calc.gstAmount)}
-                            </div>
+                            {isGstMode ? (
+                              <div className="text-[9.5px] text-ink-400">
+                                Tax ₹{plainINR(calc.gstAmount)}
+                              </div>
+                            ) : null}
                           </td>
                           <td className="border-b border-ink-100 px-1 py-2 text-center">
                             <button
@@ -1469,17 +1574,25 @@ export function BillingWorkspace({
             </div>
             <div className="card-body space-y-3">
               <div className="space-y-1.5 text-[12.5px]">
+                <Row
+                  label="Total pairs"
+                  value={lines.reduce((s, l) => s + Number(l.qty || 0), 0).toLocaleString("en-IN")}
+                />
                 <Row label="Subtotal" value={inr(totals.subtotal)} />
                 <Row label="Discount" value={inr(totals.discountTotal)} />
-                <Row label="Taxable value" value={inr(totals.taxableTotal)} />
-                {supplyType === "intra" ? (
+                {isGstMode ? (
                   <>
-                    <Row label="CGST" value={inr(totals.cgstTotal)} />
-                    <Row label="SGST" value={inr(totals.sgstTotal)} />
+                    <Row label="Taxable value" value={inr(totals.taxableTotal)} />
+                    {supplyType === "intra" ? (
+                      <>
+                        <Row label="CGST" value={inr(totals.cgstTotal)} />
+                        <Row label="SGST" value={inr(totals.sgstTotal)} />
+                      </>
+                    ) : (
+                      <Row label="IGST" value={inr(totals.igstTotal)} />
+                    )}
                   </>
-                ) : (
-                  <Row label="IGST" value={inr(totals.igstTotal)} />
-                )}
+                ) : null}
                 <Row label="Round off" value={inr(totals.roundOff)} />
               </div>
 
