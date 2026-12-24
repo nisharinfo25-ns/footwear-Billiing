@@ -422,7 +422,20 @@ export function BillingWorkspace({
       addingGuardRef.current = false;
     }, 100);
 
-    const sizeQuantities: SizeQty[] = row.sizes.map((sz) => ({
+    const parsedSizes = parseFootwearSizeRange(row.size_series || "").sizes;
+    const effectiveSizes =
+      parsedSizes.length > 1
+        ? parsedSizes.map((sz) => {
+            const found = row.sizes.find((x) => x.size.trim().toLowerCase() === sz.trim().toLowerCase());
+            return {
+              size: sz,
+              variant_id: found?.variant_id ?? null,
+              stock_quantity: Number(found?.stock_quantity ?? 0),
+            };
+          })
+        : row.sizes;
+
+    const sizeQuantities: SizeQty[] = effectiveSizes.map((sz) => ({
       size: sz.size,
       variantId: sz.variant_id,
       qty: "1",
@@ -547,6 +560,28 @@ export function BillingWorkspace({
     if (lines.some((line) => !(Number(line.qty) > 0))) {
       toast("Every product row must have total quantity greater than zero.", "error");
       return;
+    }
+    if (status === "issued") {
+      for (const line of lines) {
+        for (const sq of line.sizeQuantities) {
+          const qNum = Number(sq.qty) || 0;
+          if (qNum <= 0) continue;
+          if (!sq.variantId) {
+            toast(
+              `${line.article} Size ${sq.size} has no inventory variant mapped. Add stock via Purchase or Manual Stock Entry first.`,
+              "error",
+            );
+            return;
+          }
+          if (qNum > sq.stock) {
+            toast(
+              `Insufficient stock for ${line.article} Size ${sq.size} (Available: ${sq.stock}, Entered: ${qNum}).`,
+              "error",
+            );
+            return;
+          }
+        }
+      }
     }
     if (
       status === "issued" &&
@@ -1051,32 +1086,52 @@ export function BillingWorkspace({
                                 <span className="w-8 shrink-0 text-[10px] font-bold uppercase text-ink-500 select-none">
                                   Qty:
                                 </span>
-                                {line.sizeQuantities.map((sq, sIdx) => (
-                                  <input
-                                    key={`${line.key}-qty-${sq.size}`}
-                                    ref={(el) => {
-                                      sizeQtyRefs.current.set(`${line.key}:${sIdx}`, el);
-                                    }}
-                                    aria-label={`Size ${sq.size} quantity`}
-                                    data-size={sq.size}
-                                    type="number"
-                                    min="0"
-                                    className="input h-7 w-12 shrink-0 bg-white px-1 text-center text-[11.5px] font-semibold"
-                                    value={sq.qty}
-                                    onChange={(e) => updateSizeQty(line.key, sIdx, e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Enter") {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        if (sIdx + 1 < line.sizeQuantities.length) {
-                                          focusAndSelect(sizeQtyRefs.current.get(`${line.key}:${sIdx + 1}`));
-                                        } else {
-                                          focusAndSelect(rateRefs.current.get(line.key));
+                                {line.sizeQuantities.map((sq, sIdx) => {
+                                  const qNum = Number(sq.qty) || 0;
+                                  const missingVar = !sq.variantId;
+                                  const lowStock = qNum > sq.stock;
+                                  return (
+                                    <div key={`${line.key}-qty-${sq.size}`} className="flex flex-col items-center">
+                                      <input
+                                        ref={(el) => {
+                                          sizeQtyRefs.current.set(`${line.key}:${sIdx}`, el);
+                                        }}
+                                        aria-label={`Size ${sq.size} quantity`}
+                                        data-size={sq.size}
+                                        type="number"
+                                        min="0"
+                                        title={
+                                          missingVar
+                                            ? `No inventory variant for Size ${sq.size}`
+                                            : `Available stock: ${sq.stock} pairs`
                                         }
-                                      }
-                                    }}
-                                  />
-                                ))}
+                                        className={`input h-7 w-12 shrink-0 bg-white px-1 text-center text-[11.5px] font-semibold ${
+                                          (qNum > 0 && (missingVar || lowStock)) ? "border-red-500 text-red-700" : ""
+                                        }`}
+                                        value={sq.qty}
+                                        onChange={(e) => updateSizeQty(line.key, sIdx, e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Enter") {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            if (sIdx + 1 < line.sizeQuantities.length) {
+                                              focusAndSelect(sizeQtyRefs.current.get(`${line.key}:${sIdx + 1}`));
+                                            } else {
+                                              focusAndSelect(rateRefs.current.get(line.key));
+                                            }
+                                          }
+                                        }}
+                                      />
+                                      {missingVar ? (
+                                        <span className="mt-0.5 text-[9px] font-semibold text-amber-700">No var</span>
+                                      ) : lowStock ? (
+                                        <span className="mt-0.5 text-[9px] font-semibold text-red-600">Stk {sq.stock}</span>
+                                      ) : sq.stock <= 0 ? (
+                                        <span className="mt-0.5 text-[9px] font-medium text-ink-400">Stk 0</span>
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
                               </div>
                               <div className="mt-1 text-[10.5px] font-semibold text-ink-600">
                                 Total Quantity: <span className="text-ink-950">{line.qty}</span>

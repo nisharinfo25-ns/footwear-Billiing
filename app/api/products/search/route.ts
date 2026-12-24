@@ -29,20 +29,25 @@ function buildSeriesFromItems(
 ) {
   const seriesMap = new Map<string, any>();
 
+  const expandSizes = (seriesLabel: string, explicitSizes: string[] | null | undefined, matchingVars: ProductSearchRow[]) => {
+    const parsedFromLabel = parseFootwearSizeRange(seriesLabel || "").sizes;
+    const explicit = Array.isArray(explicitSizes) ? explicitSizes.map(String).filter(Boolean) : [];
+    const varSizes = matchingVars.map((v) => v.size).filter(Boolean);
+    // If seriesLabel is a range like "8*10", its inclusive expansion is authoritative
+    if (parsedFromLabel.length > 1) {
+      return sortSizes(Array.from(new Set(parsedFromLabel)));
+    }
+    const base = explicit.length > 0 ? explicit : parsedFromLabel.length > 0 ? parsedFromLabel : varSizes;
+    return sortSizes(Array.from(new Set(base)));
+  };
+
   for (const s of registeredSeries) {
     const colourNorm = (s.colour || "").trim().toLowerCase();
     const key = `${s.product_id}-${colourNorm}-${(s.size_series || "").trim().toLowerCase()}`;
     const matchingVars = items.filter(
       (v) => v.product_id === s.product_id && (v.colour || "").trim().toLowerCase() === colourNorm,
     );
-    const parsedFromLabel = parseFootwearSizeRange(s.size_series || "").sizes;
-    const rawSizes: string[] =
-      Array.isArray(s.sizes) && s.sizes.length > 0
-        ? s.sizes.map(String)
-        : parsedFromLabel.length > 0
-          ? parsedFromLabel
-          : matchingVars.map((v) => v.size);
-    const sizeList = sortSizes(Array.from(new Set(rawSizes.filter(Boolean))));
+    const sizeList = expandSizes(s.size_series, s.sizes, matchingVars);
 
     seriesMap.set(key, {
       key,
@@ -91,7 +96,25 @@ function buildSeriesFromItems(
   }
 
   return Array.from(seriesMap.values()).map((sr) => {
-    sr.sizes.sort((a: any, b: any) => String(a.size).localeCompare(String(b.size), undefined, { numeric: true }));
+    const matchingVars = items.filter(
+      (v) =>
+        v.product_id === sr.product_id &&
+        (v.colour || "").trim().toLowerCase() === (sr.colour || "").trim().toLowerCase(),
+    );
+    const parsed = parseFootwearSizeRange(sr.size_series || "").sizes;
+    if (parsed.length > 1) {
+      sr.sizes = parsed.map((sz) => {
+        const existing = sr.sizes.find((x: any) => String(x.size).trim().toLowerCase() === sz.trim().toLowerCase());
+        const mv = matchingVars.find((v) => v.size.trim().toLowerCase() === sz.trim().toLowerCase());
+        return {
+          size: sz,
+          variant_id: existing?.variant_id ?? mv?.variant_id ?? null,
+          stock_quantity: Number(existing?.stock_quantity ?? mv?.stock_quantity ?? 0),
+        };
+      });
+    } else {
+      sr.sizes.sort((a: any, b: any) => String(a.size).localeCompare(String(b.size), undefined, { numeric: true }));
+    }
     if (sr.size_series === "STD" || (sr.sizes.length > 1 && !sr.size_series.includes("*"))) {
       const nums = sr.sizes
         .map((x: any) => Number(x.size))
