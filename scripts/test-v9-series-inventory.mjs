@@ -201,7 +201,55 @@ try {
   const dashRes = await db.query(`select public.rpc_dashboard_summary('2026-06-03', '2026-05-20', 6) as d`);
   assert.equal(Number(dashRes.rows[0].d.totalStockPairs), 85);
 
-  console.log("PASS V9: Independent Catalogue Inventory A(40) + B(60)=100 -> Bill [A:12 + B:3 = 15 pairs, HSN 6402] -> A(28) + B(57)=85!");
+  // Verify Article "0000" leading zeros preserved & 5 independent catalogues registered
+  const zeroCatalogues = [
+    { colour: "Black", series: "7*10", sizes: ["7", "8", "9", "10"] },
+    { colour: "Black", series: "8*10", sizes: ["8", "9", "10"] },
+    { colour: "Black", series: "6*9", sizes: ["6", "7", "8", "9"] },
+    { colour: "Black", series: "11*12", sizes: ["11", "12"] },
+    { colour: "Blue", series: "7*10", sizes: ["7", "8", "9", "10"] },
+  ];
+  for (let i = 0; i < zeroCatalogues.length; i++) {
+    const cat = zeroCatalogues[i];
+    await db.query(`select public.rpc_save_purchase($1::jsonb)`, [
+      JSON.stringify({
+        idempotencyKey: `v9-0000-${i}`,
+        status: "recorded",
+        supplierName: "Metro Footwear",
+        purchaseDate: "2026-06-04",
+        supplyType: "none",
+        paymentMode: "credit",
+        totalPairs: cat.sizes.length * 5,
+        subtotal: cat.sizes.length * 1000,
+        grandTotal: cat.sizes.length * 1000,
+        paidAmount: 0,
+        items: cat.sizes.map((sz) => ({
+          articleNumber: "0000",
+          productName: "Zero Series Slipper",
+          colour: cat.colour,
+          size: sz,
+          sizeSeries: cat.series,
+          seriesSizes: cat.sizes,
+          quantity: 5,
+          purchaseRate: 200,
+          salesRate: 250 + i * 10,
+          mrp: 399,
+          gstRate: 0,
+          taxableAmount: 1000,
+          lineTotal: 1000,
+        })),
+      }),
+    ]);
+  }
+  const zeroSeriesRows = await db.query(
+    `select article_number, colour, size_series, selling_price::numeric::float8 as price
+       from public.product_size_series where company_id=$1 and article_number='0000' order by colour, size_series`,
+    [COMPANY_ID],
+  );
+  assert.equal(zeroSeriesRows.rows.length, 5, "All 5 catalogues for Article 0000 must be registered");
+  assert.equal(zeroSeriesRows.rows[0].article_number, "0000", "Leading zeros must be preserved");
+
+  console.log("PASS V9: Independent Catalogue Inventory A(40) + B(60)=100 -> Bill [A:12 + B:3 = 15 pairs, HSN 6402] -> A(28) + B(57)=85 & Article 0000 (5 catalogues) OK!");
 } finally {
   await db.close();
 }

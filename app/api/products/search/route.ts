@@ -84,16 +84,20 @@ function buildSeriesFromItems(
     });
   }
 
-  for (const v of items) {
+  for (const v of items as Array<ProductSearchRow & { size_series?: string }>) {
     const colourNorm = (v.colour || "").trim().toLowerCase();
-    const hasRegistered = Array.from(seriesMap.values()).some(
-      (sr) => sr.product_id === v.product_id && (sr.colour || "").trim().toLowerCase() === colourNorm,
-    );
+    const seriesNorm = (v.size_series || "").trim().toLowerCase();
+    const hasRegistered = Array.from(seriesMap.values()).some((sr) => {
+      if (sr.product_id !== v.product_id || (sr.colour || "").trim().toLowerCase() !== colourNorm) return false;
+      if (!seriesNorm) return true;
+      return (sr.size_series || "").trim().toLowerCase() === seriesNorm;
+    });
     if (!hasRegistered) {
-      const fallbackKey = `${v.product_id}-${colourNorm}-default`;
-      const existingRange = productSizeRanges.get(v.product_id) || "";
+      const existingRange = seriesNorm ? v.size_series || "" : productSizeRanges.get(v.product_id) || "";
+      const fallbackKey = `${v.product_id}-${colourNorm}-${(existingRange || "default").trim().toLowerCase()}`;
       const cur = seriesMap.get(fallbackKey) ?? {
         key: fallbackKey,
+        series_id: (v as any).series_id ?? null,
         product_id: v.product_id,
         article_number: v.article_number,
         name: v.name,
@@ -201,13 +205,13 @@ export async function GET(request: NextRequest) {
             .eq("company_id", companyId)
             .eq("active", true)
             .order("name", { ascending: true })
-            .limit(200),
+            .limit(300),
           supabase
             .from("product_size_series")
             .select("id, product_id, article_number, product_name, colour, size_series, sizes, purchase_rate, selling_price, mrp")
             .eq("company_id", companyId)
             .eq("active", true)
-            .limit(250),
+            .limit(500),
         ]);
         if (prodRes.error) throw new Error(prodRes.error.message);
         for (const p of prodRes.data ?? []) {
@@ -246,7 +250,7 @@ export async function GET(request: NextRequest) {
             .eq("company_id", companyId)
             .eq("active", true)
             .or(`article_number.ilike.%${clean}%,product_name.ilike.%${clean}%,size_series.ilike.%${clean}%,colour.ilike.%${clean}%`)
-            .limit(60),
+            .limit(150),
         ]);
         if (prodRes.error) throw new Error(prodRes.error.message);
         if (varRes.error) throw new Error(varRes.error.message);
@@ -277,15 +281,19 @@ export async function GET(request: NextRequest) {
             .in("product_id", neededProductIds);
           for (const v of allVars ?? []) addVariant(v, (v as any).product);
 
-          // Also load any registered size series for those matched products
-          if (series.length === 0) {
-            const { data: extraSeries } = await supabase
-              .from("product_size_series")
-              .select("id, product_id, article_number, product_name, colour, size_series, sizes, purchase_rate, selling_price, mrp")
-              .eq("company_id", companyId)
-              .eq("active", true)
-              .in("product_id", neededProductIds);
-            if (Array.isArray(extraSeries)) series = extraSeries;
+          // Always load ALL registered size series for matched products and merge by id
+          const { data: extraSeries } = await supabase
+            .from("product_size_series")
+            .select("id, product_id, article_number, product_name, colour, size_series, sizes, purchase_rate, selling_price, mrp")
+            .eq("company_id", companyId)
+            .eq("active", true)
+            .in("product_id", neededProductIds);
+          if (Array.isArray(extraSeries) && extraSeries.length > 0) {
+            const byId = new Map<string, any>();
+            for (const s of [...series, ...extraSeries]) {
+              byId.set(s.id, s);
+            }
+            series = Array.from(byId.values());
           }
         }
       }
