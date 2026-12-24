@@ -10,6 +10,8 @@ export type PurchaseItemInput = {
   productName: string;
   colour?: string;
   size?: string;
+  sizeSeries?: string;
+  seriesSizes?: string[];
   hsnCode?: string;
   quantity: number;
   purchaseRate: number;
@@ -103,6 +105,8 @@ export async function savePurchase(session: Session, input: PurchaseInput) {
         productName: item.productName,
         colour: item.colour || "",
         size: item.size || "",
+        sizeSeries: item.sizeSeries || item.size || "",
+        seriesSizes: Array.isArray(item.seriesSizes) ? item.seriesSizes : item.size ? [item.size] : [],
         hsnCode: item.hsnCode || "",
         quantity: Number(d(item.quantity).toFixed(3)),
         purchaseRate: Number(d(item.purchaseRate).toFixed(2)),

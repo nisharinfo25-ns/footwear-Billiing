@@ -102,7 +102,7 @@ export function PurchasesManager({
   const [supplierInvNo, setSupplierInvNo] = useState("");
   const [supplierInvDate, setSupplierInvDate] = useState(todayIST());
   const [purchaseDate, setPurchaseDate] = useState(todayIST());
-  const [supplyType, setSupplyType] = useState<"none" | "intra" | "inter">("intra");
+  const [supplyType, setSupplyType] = useState<"none" | "intra" | "inter">("none");
   const [supplierDropOpen, setSupplierDropOpen] = useState(false);
   const [paymentMode, setPaymentMode] = useState("credit");
   const [paidAmount, setPaidAmount] = useState("0");
@@ -244,13 +244,15 @@ export function PurchasesManager({
       productName: selectedProductName,
       colour: selectedColour,
       size: sq.size,
+      sizeSeries: selectedSizeRange || sq.size,
+      seriesSizes: sizeQuantities.map((x) => x.size),
       hsnCode: selectedHsn,
       quantity: sq.qty,
       purchaseRate: selectedPurRate || "0",
       mrp: selectedMrp || "0",
       salesRate: selectedSalesRate || "0",
       discountPercent: selectedDisc || "0",
-      gstRate: selectedGst || "5",
+      gstRate: "0",
     }));
     setLines((prev) => [...prev, ...newLines]);
     setSelectedArticle("");
@@ -314,13 +316,15 @@ export function PurchasesManager({
             productName: l.productName,
             colour: l.colour,
             size: l.size,
+            sizeSeries: (l as any).sizeSeries || l.size,
+            seriesSizes: (l as any).seriesSizes || [l.size],
             hsnCode: l.hsnCode,
             quantity: Number(l.quantity) || 0,
             purchaseRate: Number(l.purchaseRate) || 0,
             mrp: Number(l.mrp) || 0,
             salesRate: Number(l.salesRate) || 0,
             discountPercent: Number(l.discountPercent) || 0,
-            gstRate: Number(l.gstRate) || 0,
+            gstRate: 0,
           })),
         }),
       });
@@ -790,20 +794,8 @@ export function PurchasesManager({
                     </div>
                   ) : null}
                 </div>
-                <div><label className="label">Supplier Invoice No.</label><input className="input" value={supplierInvNo} onChange={(e) => setSupplierInvNo(e.target.value)} /></div>
-                <div><label className="label">Supplier Invoice Date</label><input type="date" className="input" value={supplierInvDate} onChange={(e) => setSupplierInvDate(e.target.value)} /></div>
+                <div><label className="label">Supplier Invoice No. (Optional)</label><input className="input" value={supplierInvNo} onChange={(e) => setSupplierInvNo(e.target.value)} /></div>
                 <div><label className="label">Purchase Date *</label><input type="date" className="input" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} /></div>
-                {supplyType !== "none" ? (
-                  <div><label className="label">Supplier GSTIN</label><input className="input uppercase" maxLength={15} value={supplierGstin} onChange={(e) => setSupplierGstin(e.target.value.toUpperCase())} /></div>
-                ) : null}
-                <div>
-                  <label className="label">Tax Supply Type</label>
-                  <select className="select" value={supplyType} onChange={(e) => setSupplyType(e.target.value as "none" | "intra" | "inter")}>
-                    <option value="none">None (No GST)</option>
-                    <option value="intra">Intra-State (CGST + SGST)</option>
-                    <option value="inter">Inter-State (IGST)</option>
-                  </select>
-                </div>
               </div>
             </section>
 

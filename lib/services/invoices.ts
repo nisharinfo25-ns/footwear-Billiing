@@ -207,6 +207,13 @@ export async function saveInvoice(session: Session, input: InvoiceInput): Promis
           igstAmount: Number(calc.igstAmount),
           gstAmount: Number(calc.gstAmount),
           lineTotal: Number(calc.lineTotal),
+          sizeAllocations: Array.isArray(item.sizeAllocations)
+            ? item.sizeAllocations.map((sa) => ({
+                variantId: sa.variantId || null,
+                size: sa.size,
+                quantity: Number(d(sa.quantity).toFixed(3)),
+              }))
+            : [],
         })),
       },
     });

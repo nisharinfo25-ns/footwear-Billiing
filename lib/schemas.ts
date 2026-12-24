@@ -14,6 +14,16 @@ export const invoiceItemSchema = z.object({
   rate: z.coerce.number().min(0).max(100000000),
   discountPercent: z.coerce.number().min(0).max(100).optional().default(0),
   gstRate: z.coerce.number().min(0).max(50).optional().default(0),
+  sizeAllocations: z
+    .array(
+      z.object({
+        variantId: z.string().uuid().nullable().optional(),
+        size: z.string().trim().max(40),
+        quantity: z.coerce.number().min(0).max(1000000),
+      }),
+    )
+    .optional()
+    .default([]),
 });
 
 export const transportSchema = z.object({

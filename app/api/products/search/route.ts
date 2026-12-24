@@ -91,9 +91,92 @@ export async function GET(request: NextRequest) {
 
       const items = Array.from(byVariant.values())
         .sort((a, b) => a.name.localeCompare(b.name) || a.size.localeCompare(b.size, undefined, { numeric: true }))
-        .slice(0, q ? 40 : 150);
+        .slice(0, q ? 80 : 150);
 
-      return NextResponse.json({ items });
+      // Fetch registered size series (graceful fallback if V6 table not yet applied)
+      let series: any[] = [];
+      try {
+        let sReq = supabase
+          .from("product_size_series")
+          .select("id, product_id, article_number, product_name, colour, size_series, sizes, purchase_rate, selling_price, mrp")
+          .eq("company_id", companyId)
+          .eq("active", true)
+          .limit(q ? 40 : 120);
+        if (q) {
+          const clean = q.replace(/[,%()]/g, " ").trim();
+          if (clean) {
+            sReq = sReq.or(`article_number.ilike.%${clean}%,product_name.ilike.%${clean}%,size_series.ilike.%${clean}%,colour.ilike.%${clean}%`);
+          }
+        }
+        const { data: sData } = await sReq;
+        if (Array.isArray(sData)) series = sData;
+      } catch {
+        series = [];
+      }
+
+      // Fallback / merge series from product variants so existing products always appear series-wise
+      const seriesMap = new Map<string, any>();
+      for (const s of series) {
+        const key = `${s.product_id}-${(s.colour || "").toLowerCase()}-${(s.size_series || "").toLowerCase()}`;
+        const matchingVars = items.filter(
+          (v) => v.product_id === s.product_id && (v.colour || "").toLowerCase() === (s.colour || "").toLowerCase(),
+        );
+        const sizeList: string[] = Array.isArray(s.sizes) && s.sizes.length > 0 ? s.sizes : matchingVars.map((v) => v.size);
+        seriesMap.set(key, {
+          key,
+          product_id: s.product_id,
+          article_number: s.article_number,
+          name: s.product_name,
+          colour: s.colour || "",
+          size_series: s.size_series,
+          selling_price: String(s.selling_price || matchingVars[0]?.wholesale_rate || 0),
+          mrp: String(s.mrp || matchingVars[0]?.mrp || 0),
+          sizes: sizeList.map((sz) => {
+            const mv = matchingVars.find((v) => v.size.toLowerCase() === String(sz).toLowerCase());
+            return {
+              size: String(sz),
+              variant_id: mv?.variant_id ?? null,
+              stock_quantity: Number(mv?.stock_quantity ?? 0),
+            };
+          }),
+        });
+      }
+
+      for (const v of items) {
+        const hasRegistered = Array.from(seriesMap.values()).some(
+          (sr) => sr.product_id === v.product_id && (sr.colour || "").toLowerCase() === (v.colour || "").toLowerCase(),
+        );
+        if (!hasRegistered) {
+          const fallbackKey = `${v.product_id}-${(v.colour || "").toLowerCase()}-default`;
+          const cur = seriesMap.get(fallbackKey) ?? {
+            key: fallbackKey,
+            product_id: v.product_id,
+            article_number: v.article_number,
+            name: v.name,
+            colour: v.colour || "",
+            size_series: v.size || "STD",
+            selling_price: String(v.wholesale_rate ?? 0),
+            mrp: String(v.mrp ?? 0),
+            sizes: [],
+          };
+          if (!cur.sizes.some((x: any) => x.size === v.size)) {
+            cur.sizes.push({ size: v.size, variant_id: v.variant_id, stock_quantity: Number(v.stock_quantity ?? 0) });
+          }
+          seriesMap.set(fallbackKey, cur);
+        }
+      }
+
+      const seriesList = Array.from(seriesMap.values()).map((sr) => {
+        if (sr.size_series === "STD" || (sr.sizes.length > 1 && !sr.size_series.includes("*"))) {
+          const nums = sr.sizes.map((x: any) => Number(x.size)).filter((n: number) => Number.isFinite(n)).sort((a: number, b: number) => a - b);
+          if (nums.length > 1 && nums[nums.length - 1] - nums[0] === nums.length - 1) {
+            sr.size_series = `${nums[0]}*${nums[nums.length - 1]}`;
+          }
+        }
+        return sr;
+      });
+
+      return NextResponse.json({ items, series: seriesList });
     }
 
     const pattern = `%${escapeLike(q)}%`;

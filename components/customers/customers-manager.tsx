@@ -92,6 +92,41 @@ export function CustomersManager({
   const [ledgerCustomer, setLedgerCustomer] = useState<CustomerRow | null>(null);
   const [form, setForm] = useState<CustomerForm>(() => toForm(null));
   const [busy, setBusy] = useState<string | null>(null);
+  const [payOpen, setPayOpen] = useState(false);
+  const [payForm, setPayForm] = useState({ amount: "", method: "cash", paidAt: new Date().toISOString().slice(0, 10), notes: "" });
+
+  async function submitInlinePayment() {
+    if (!ledgerCustomer) return;
+    const amt = Number(payForm.amount);
+    if (!(amt > 0)) {
+      toast("Enter payment amount greater than zero.", "error");
+      return;
+    }
+    setBusy("pay");
+    try {
+      const res = await fetch("/api/accounts/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerId: ledgerCustomer.id,
+          amount: amt,
+          method: payForm.method,
+          paidAt: payForm.paidAt,
+          notes: payForm.notes || `Payment from ${ledgerCustomer.name}`,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not record payment.");
+      toast("Payment recorded & Cash/Bank updated.");
+      setPayOpen(false);
+      setPayForm({ amount: "", method: "cash", paidAt: new Date().toISOString().slice(0, 10), notes: "" });
+      router.refresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not record payment.", "error");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   const activeLedger = useMemo(() => {
     if (!ledgerCustomer) return [];
@@ -259,7 +294,7 @@ export function CustomersManager({
               </thead>
               <tbody>
                 {filtered.map((row) => (
-                  <tr key={row.id}>
+                  <tr key={row.id} className="cursor-pointer hover:bg-ink-50/70" onClick={() => setLedgerCustomer(row)}>
                     <td className="max-w-[260px]">
                       <div className="font-semibold text-ink-900">{row.name}</div>
                       <div className="truncate text-[10.5px] text-ink-400">{row.gstin || "Unregistered"}{row.billing_address ? ` · ${row.billing_address}` : ""}</div>
@@ -273,10 +308,13 @@ export function CustomersManager({
                     <td className={`text-right font-semibold ${num(row.outstanding) > 0 ? "text-red-700" : "text-emerald-700"}`}>{inr(row.outstanding)}</td>
                     <td className="text-right">{row.credit_limit === null ? "-" : inr(row.credit_limit, 0)}</td>
                     <td><Badge tone={row.active ? "success" : "neutral"}>{row.active ? "Active" : "Inactive"}</Badge></td>
-                    <td>
+                    <td onClick={(e) => e.stopPropagation()}>
                       <div className="flex justify-end gap-1">
-                        <button className="btn-outline btn-xs" onClick={() => setLedgerCustomer(row)} title="View Ledger">
-                          <BookOpen className="h-3 w-3" /> Ledger
+                        <Link href={`/billing?customerId=${row.id}`} className="btn-primary btn-xs">
+                          Bill
+                        </Link>
+                        <button className="btn-outline btn-xs" onClick={() => setLedgerCustomer(row)} title="View Account">
+                          <BookOpen className="h-3 w-3" /> Account
                         </button>
                         <button className="btn-ghost btn-xs" onClick={() => { setForm(toForm(row)); setOpen(true); }} title="Edit"><Pencil className="h-3.5 w-3.5" /></button>
                         <button className="btn-ghost btn-xs" onClick={() => toggle(row)} disabled={busy === row.id} title={row.active ? "Deactivate" : "Activate"}>
@@ -362,7 +400,26 @@ export function CustomersManager({
                 </button>
               </>
             ) : null}
-            <Link href="/accounts" className="btn-primary btn-sm">Receive Payment</Link>
+            {ledgerCustomer ? (
+              <>
+                <Link href={`/billing?customerId=${ledgerCustomer.id}`} className="btn-dark btn-sm">
+                  Bill
+                </Link>
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  onClick={() => {
+                    setPayForm((p) => ({
+                      ...p,
+                      amount: num(ledgerCustomer.outstanding) > 0 ? String(num(ledgerCustomer.outstanding)) : "",
+                    }));
+                    setPayOpen(true);
+                  }}
+                >
+                  Receive Payment
+                </button>
+              </>
+            ) : null}
           </>
         }
       >
@@ -399,6 +456,46 @@ export function CustomersManager({
               </table>
             </div>
           )}
+        </div>
+      </Modal>
+
+      <Modal
+        open={payOpen}
+        onClose={() => setPayOpen(false)}
+        title={`Receive Payment · ${ledgerCustomer?.name ?? ""}`}
+        subtitle="Updates customer ledger and Cash & Bank immediately."
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="btn-outline btn-sm" onClick={() => setPayOpen(false)}>Cancel</button>
+            <button type="button" className="btn-primary btn-sm" onClick={() => void submitInlinePayment()} disabled={busy === "pay"}>
+              {busy === "pay" ? <Spinner /> : null} Save Payment
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 p-4">
+          <div>
+            <label className="label">Amount Received (₹) *</label>
+            <input type="number" min="0.01" step="0.01" className="input" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">Payment Mode</label>
+            <select className="select" value={payForm.method} onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}>
+              <option value="cash">Cash</option>
+              <option value="upi">UPI</option>
+              <option value="bank">Bank Transfer</option>
+              <option value="cheque">Cheque</option>
+            </select>
+          </div>
+          <div>
+            <label className="label">Date</label>
+            <input type="date" className="input" value={payForm.paidAt} onChange={(e) => setPayForm({ ...payForm, paidAt: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">Remarks</label>
+            <input className="input" value={payForm.notes} onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })} />
+          </div>
         </div>
       </Modal>
     </div>

@@ -100,10 +100,13 @@ export function InvoiceDocument({
   const isDemoUnconfigured = !cancelled && (!company.gstin || company.name === "Not configured");
   const words = invoice.amount_in_words || numberToIndianWords(invoice.grand_total);
   const totalPairs = items.reduce((sum, item) => sum.plus(d(item.base_quantity || item.quantity)), d(0));
+  const isSimpleBill = (invoice as any).bill_type === "sales_bill" && Number(invoice.gst_total ?? 0) === 0;
 
-  const colWidths = isInter
-    ? ["3.5%", "14%", "18%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "9.5%", "13.5%"]
-    : ["3.5%", "14%", "17.5%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "4.5%", "7%", "4.5%", "7.5%"];
+  const colWidths = isSimpleBill
+    ? ["5%", "14%", "26%", "12%", "11%", "8%", "8%", "6%", "10%"]
+    : isInter
+      ? ["3.5%", "14%", "18%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "9.5%", "13.5%"]
+      : ["3.5%", "14%", "17.5%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "4.5%", "7%", "4.5%", "7.5%"];
   const fillerHeightMm = items.length > 0 && items.length < 12 ? Math.max(6, (12 - items.length) * 3.4) : 0;
 
   return (
@@ -146,17 +149,19 @@ export function InvoiceDocument({
           </div>
           <div className="inv-header-right">
             <div className="inv-doc-badge">
-              {invoice.status === "draft" ? "QUOTATION" : cancelled ? "CANCELLED" : "TAX INVOICE"}
+              {invoice.status === "draft" ? "QUOTATION" : cancelled ? "CANCELLED" : isSimpleBill ? "BILL / ESTIMATE" : "TAX INVOICE"}
             </div>
             <div className="inv-doc-meta">
               <div>
-                <span>{invoice.status === "draft" ? "Quotation No:" : "Invoice No:"}</span>{" "}
+                <span>{invoice.status === "draft" ? "Quotation No:" : isSimpleBill ? "Bill No:" : "Invoice No:"}</span>{" "}
                 <strong>{invoice.invoice_number ?? `QTN-${invoice.id.slice(0, 6).toUpperCase()}`}</strong>
               </div>
               <div>
                 <span>Date:</span> <strong>{formatDate(invoice.invoice_date)}</strong>
               </div>
-              <div className="inv-copy-tag">{invoice.status === "draft" ? "Quotation / Estimate" : "Original for Recipient"}</div>
+              {!isSimpleBill ? (
+                <div className="inv-copy-tag">{invoice.status === "draft" ? "Quotation / Estimate" : "Original for Recipient"}</div>
+              ) : null}
             </div>
           </div>
         </div>
@@ -203,31 +208,45 @@ export function InvoiceDocument({
             ))}
           </colgroup>
           <thead>
-            <tr>
-              <th className="ctr">No.</th>
-              <th>ARTICLE / SIZE / COLOR</th>
-              <th>PRODUCT NAME</th>
-              <th className="ctr">HSN CODE</th>
-              <th className="num">QTY</th>
-              <th className="num">MRP</th>
-              <th className="num">SALES RATE</th>
-              <th className="num">DIS%</th>
-              <th className="num">ADDL DIS</th>
-              <th className="num">AMOUNT</th>
-              {isInter ? (
-                <>
-                  <th className="num">IGST%</th>
-                  <th className="num">IGST AMT</th>
-                </>
-              ) : (
-                <>
-                  <th className="num">CGST%</th>
-                  <th className="num">CGST AMT</th>
-                  <th className="num">SGST%</th>
-                  <th className="num">SGST AMT</th>
-                </>
-              )}
-            </tr>
+            {isSimpleBill ? (
+              <tr>
+                <th className="ctr">No.</th>
+                <th>ARTICLE NO</th>
+                <th>PRODUCT NAME</th>
+                <th>COLOUR</th>
+                <th>SIZE SERIES</th>
+                <th className="num">QTY</th>
+                <th className="num">RATE</th>
+                <th className="num">DIS%</th>
+                <th className="num">AMOUNT</th>
+              </tr>
+            ) : (
+              <tr>
+                <th className="ctr">No.</th>
+                <th>ARTICLE / SIZE / COLOR</th>
+                <th>PRODUCT NAME</th>
+                <th className="ctr">HSN CODE</th>
+                <th className="num">QTY</th>
+                <th className="num">MRP</th>
+                <th className="num">SALES RATE</th>
+                <th className="num">DIS%</th>
+                <th className="num">ADDL DIS</th>
+                <th className="num">AMOUNT</th>
+                {isInter ? (
+                  <>
+                    <th className="num">IGST%</th>
+                    <th className="num">IGST AMT</th>
+                  </>
+                ) : (
+                  <>
+                    <th className="num">CGST%</th>
+                    <th className="num">CGST AMT</th>
+                    <th className="num">SGST%</th>
+                    <th className="num">SGST AMT</th>
+                  </>
+                )}
+              </tr>
+            )}
           </thead>
           <tbody>
             {items.length === 0 ? (
@@ -237,6 +256,21 @@ export function InvoiceDocument({
             ) : (
               <>
                 {items.map((item) => {
+                  if (isSimpleBill) {
+                    return (
+                      <tr key={item.id ?? item.line_no}>
+                        <td className="ctr">{item.line_no}</td>
+                        <td>{item.article_number || "-"}</td>
+                        <td>{item.description}</td>
+                        <td>{item.colour || "-"}</td>
+                        <td>{item.size || "-"}</td>
+                        <td className="num">{qty(item.quantity)}</td>
+                        <td className="num">{rate(item.rate)}</td>
+                        <td className="num">{Number(item.discount_percent) > 0 ? `${Number(item.discount_percent).toFixed(1)}%` : "-"}</td>
+                        <td className="num">{money(item.line_total)}</td>
+                      </tr>
+                    );
+                  }
                   const artSpec = [item.article_number, item.size, item.colour].filter(Boolean).join(" / ");
                   const halfGst = d(item.gst_rate).div(2);
                   return (
@@ -343,41 +377,60 @@ export function InvoiceDocument({
 
           <div className="inv-lower-right-clean">
             <div className="inv-summary-clean">
-              <div className="inv-summary-row">
-                <span>Total Amount Before Tax</span>
-                <span className="val">₹ {money(invoice.taxable_total)}</span>
-              </div>
-              {!isInter ? (
+              {isSimpleBill ? (
                 <>
-                  <div className="inv-summary-row">
-                    <span>CGST Amount</span>
-                    <span className="val">₹ {money(invoice.cgst_total)}</span>
+                  <div className="inv-summary-row grand">
+                    <span>Net Bill Amount</span>
+                    <span className="val">₹ {money(invoice.grand_total)}</span>
                   </div>
                   <div className="inv-summary-row">
-                    <span>SGST Amount</span>
-                    <span className="val">₹ {money(invoice.sgst_total)}</span>
+                    <span>Amount Received</span>
+                    <span className="val">₹ {money(invoice.amount_received)}</span>
+                  </div>
+                  <div className="inv-summary-row">
+                    <span>Outstanding Balance</span>
+                    <span className="val">₹ {money(invoice.balance_due)}</span>
                   </div>
                 </>
               ) : (
-                <div className="inv-summary-row">
-                  <span>IGST Amount</span>
-                  <span className="val">₹ {money(invoice.igst_total)}</span>
-                </div>
+                <>
+                  <div className="inv-summary-row">
+                    <span>Total Amount Before Tax</span>
+                    <span className="val">₹ {money(invoice.taxable_total)}</span>
+                  </div>
+                  {!isInter ? (
+                    <>
+                      <div className="inv-summary-row">
+                        <span>CGST Amount</span>
+                        <span className="val">₹ {money(invoice.cgst_total)}</span>
+                      </div>
+                      <div className="inv-summary-row">
+                        <span>SGST Amount</span>
+                        <span className="val">₹ {money(invoice.sgst_total)}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="inv-summary-row">
+                      <span>IGST Amount</span>
+                      <span className="val">₹ {money(invoice.igst_total)}</span>
+                    </div>
+                  )}
+                  {d(invoice.additional_charges).greaterThan(0) ? (
+                    <div className="inv-summary-row">
+                      <span>{invoice.additional_charges_label || "Other Charges"}</span>
+                      <span className="val">₹ {money(invoice.additional_charges)}</span>
+                    </div>
+                  ) : null}
+                  <div className="inv-summary-row">
+                    <span>Rounding Off</span>
+                    <span className="val">₹ {money(invoice.round_off)}</span>
+                  </div>
+                  <div className="inv-summary-row grand">
+                    <span>Net Amount</span>
+                    <span className="val">₹ {money(invoice.grand_total)}</span>
+                  </div>
+                </>
               )}
-              {d(invoice.additional_charges).greaterThan(0) ? (
-                <div className="inv-summary-row">
-                  <span>{invoice.additional_charges_label || "Other Charges"}</span>
-                  <span className="val">₹ {money(invoice.additional_charges)}</span>
-                </div>
-              ) : null}
-              <div className="inv-summary-row">
-                <span>Rounding Off</span>
-                <span className="val">₹ {money(invoice.round_off)}</span>
-              </div>
-              <div className="inv-summary-row grand">
-                <span>Net Amount</span>
-                <span className="val">₹ {money(invoice.grand_total)}</span>
-              </div>
             </div>
 
             <div className="inv-sign-row" style={{ marginTop: "5mm", justifyContent: "flex-end" }}>

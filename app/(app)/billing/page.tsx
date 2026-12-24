@@ -36,7 +36,7 @@ type TransporterRow = {
 export default async function BillingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ draft?: string; tab?: string }>;
+  searchParams: Promise<{ draft?: string; tab?: string; customerId?: string }>;
 }) {
   const session = await getSession();
   if (!session) return null;
@@ -51,10 +51,10 @@ export default async function BillingPage({
 
   if (isSupabaseConfigured()) {
     const supabase = await createSupabaseServerClient();
-    const [custRes, transRes, nextRes, salesRes, draftRes] = await Promise.all([
+    const [custRes, transRes, nextRes, salesRes, draftRes, dueRes] = await Promise.all([
       supabase
         .from("customers")
-        .select("id, name, gstin, phone, email, billing_address, shipping_address, state, state_code, pin_code")
+        .select("id, name, gstin, phone, email, billing_address, shipping_address, state, state_code, pin_code, opening_balance")
         .eq("company_id", companyId)
         .eq("active", true)
         .order("name", { ascending: true })
@@ -81,8 +81,22 @@ export default async function BillingPage({
         .eq("status", "draft")
         .order("created_at", { ascending: false })
         .limit(80),
+      supabase
+        .from("invoices")
+        .select("customer_id, balance_due")
+        .eq("company_id", companyId)
+        .eq("status", "issued")
+        .gt("balance_due", 0)
+        .limit(5000),
     ]);
-    customers = (custRes.data ?? []) as CustomerRow[];
+    const dueMap = new Map<string, number>();
+    for (const r of dueRes.data ?? []) {
+      if (r.customer_id) dueMap.set(r.customer_id, (dueMap.get(r.customer_id) ?? 0) + Number(r.balance_due ?? 0));
+    }
+    customers = (custRes.data ?? []).map((c: any) => ({
+      ...c,
+      outstanding: (dueMap.get(c.id) ?? 0) + Number(c.opening_balance ?? 0),
+    })) as any[];
     transporters = (transRes.data ?? []).map((t: any) => ({
       id: t.id,
       name: t.name,
@@ -149,19 +163,6 @@ export default async function BillingPage({
         transport: {
           transporterId: text(transport.transporter_id),
           transporterName: text(transport.transporter_name),
-          transporterGstin: text(transport.transporter_gstin),
-          transporterCode: text(transport.transporter_code),
-          transportMode: text(transport.transport_mode) || "Road",
-          vehicleNumber: text(transport.vehicle_number),
-          vehicleType: text(transport.vehicle_type),
-          distanceKm: text(transport.distance_km),
-          lrNumber: text(transport.lr_number),
-          transportDocumentNo: text(transport.transport_document_no),
-          transportDocumentDate: text(transport.transport_document_date),
-          dispatchLocation: text(transport.dispatch_location),
-          deliveryLocation: text(transport.delivery_location),
-          originPinCode: text(transport.origin_pin_code),
-          destinationPinCode: text(transport.destination_pin_code),
         },
         lines: (invoice.items ?? []).map((item, index) => ({
           key: `${item.id ?? index}-draft`,
@@ -211,7 +212,8 @@ export default async function BillingPage({
       }))}
       nextNumber={{ formatted: nextNumber.formatted, financialYear: nextNumber.financialYear }}
       draft={draft}
-      initialTab={(search.tab as any) || "sales"}
+      initialTab={(search.tab as any) === "drafts" || (search.tab as any) === "history" ? (search.tab as any) : "sales"}
+      initialCustomerId={search.customerId ?? null}
       initialSales={recentSales}
       initialDrafts={draftsList}
     />
