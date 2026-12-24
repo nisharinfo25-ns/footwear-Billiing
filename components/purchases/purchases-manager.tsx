@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
@@ -86,7 +86,24 @@ export function PurchasesManager({
   companyName: string;
 }) {
   const router = useRouter();
+  const [purchaseList, setPurchaseList] = useState<PurchaseRow[]>(purchases);
   const [tab, setTab] = useState<"history" | "entry">("history");
+
+  useEffect(() => {
+    setPurchaseList(purchases);
+  }, [purchases]);
+
+  async function refreshPurchases() {
+    try {
+      const res = await fetch("/api/purchases", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.items)) {
+        setPurchaseList(data.items);
+      }
+    } catch {
+      /* ignore */
+    }
+  }
   const [q, setQ] = useState("");
   const [payFilter, setPayFilter] = useState("all");
   const [from, setFrom] = useState("");
@@ -267,6 +284,7 @@ export function PurchasesManager({
     setSelectedColour("");
     setSelectedSizeRange("");
     setSelectedPurRate("");
+    setSelectedSalesRate("");
     setSizeQuantities([]);
     toast(`Added ${valid.length} size line(s) to purchase.`);
   }
@@ -340,6 +358,7 @@ export function PurchasesManager({
       setEditId(null);
       setLines([]);
       setIdemKey(`pur-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      await refreshPurchases();
       setTab("history");
       router.refresh();
     } catch (err) {
@@ -453,7 +472,7 @@ export function PurchasesManager({
   async function loadPurchaseForViewOrEdit(id: string, mode: "view" | "edit" | "return") {
     setBusy(true);
     try {
-      const res = await fetch(`/api/purchases?id=${encodeURIComponent(id)}`);
+      const res = await fetch(`/api/purchases?id=${encodeURIComponent(id)}`, { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Could not load purchase.");
       if (mode === "view") {
@@ -484,6 +503,8 @@ export function PurchasesManager({
             productName: it.product_name,
             colour: it.colour ?? "",
             size: it.size ?? "",
+            sizeSeries: it.size ?? "",
+            seriesSizes: it.size ? [it.size] : [],
             hsnCode: it.hsn_code ?? "",
             quantity: String(it.quantity),
             purchaseRate: String(it.purchase_rate),
@@ -538,6 +559,7 @@ export function PurchasesManager({
       if (!res.ok) throw new Error(data.error ?? "Could not record purchase return.");
       toast(`Purchase Return ${data.returnNumber} recorded & stock deducted.`);
       setReturnPurchase(null);
+      await refreshPurchases();
       router.refresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not record purchase return.", "error");
@@ -574,6 +596,7 @@ export function PurchasesManager({
       if (!res.ok) throw new Error(data.error ?? "Could not record payment.");
       toast("Supplier payment recorded.");
       setPayPurchase(null);
+      await refreshPurchases();
       router.refresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not record payment.", "error");
@@ -584,7 +607,7 @@ export function PurchasesManager({
 
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
-    return purchases.filter((p) => {
+    return purchaseList.filter((p) => {
       if (payFilter !== "all" && p.payment_status !== payFilter) return false;
       if (from && p.purchase_date < from) return false;
       if (to && p.purchase_date > to) return false;
@@ -595,10 +618,10 @@ export function PurchasesManager({
         p.supplier_name.toLowerCase().includes(term)
       );
     });
-  }, [purchases, q, payFilter, from, to]);
+  }, [purchaseList, q, payFilter, from, to]);
 
   const stats = useMemo(() => {
-    return purchases.reduce(
+    return purchaseList.reduce(
       (acc, p) => {
         if (p.status === "recorded") {
           acc.pairs += num(p.total_pairs);
@@ -610,7 +633,27 @@ export function PurchasesManager({
       },
       { pairs: 0, total: 0, paid: 0, due: 0 },
     );
-  }, [purchases]);
+  }, [purchaseList]);
+
+  async function exportHistoryExcel() {
+    const XLSX = await import("xlsx");
+    const ws = XLSX.utils.json_to_sheet(
+      filtered.map((p) => ({
+        "Purchase No": p.purchase_number ?? "Draft",
+        Date: formatDate(p.purchase_date),
+        "Supplier Inv": p.supplier_invoice_no || "-",
+        Supplier: p.supplier_name,
+        Pairs: num(p.total_pairs),
+        Amount: num(p.grand_total),
+        Paid: num(p.paid_amount),
+        Due: num(p.balance_due),
+        Status: p.payment_status,
+      })),
+    );
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Purchase History");
+    XLSX.writeFile(wb, `purchase-history-${todayIST()}.xlsx`);
+  }
 
   return (
     <div className="page-wrap">
@@ -639,7 +682,7 @@ export function PurchasesManager({
       {tab === "history" ? (
         <>
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            <StatCard label="Total Purchases" value={inr(stats.total, 0)} hint={`${purchases.length} purchase records`} icon={<ShoppingBag className="h-4 w-4" />} accent="gold" />
+            <StatCard label="Total Purchases" value={inr(stats.total, 0)} hint={`${purchaseList.length} purchase records`} icon={<ShoppingBag className="h-4 w-4" />} accent="gold" />
             <StatCard label="Total Pairs Purchased" value={stats.pairs.toLocaleString("en-IN")} hint="Pairs added to inventory" accent="blue" />
             <StatCard label="Paid to Suppliers" value={inr(stats.paid, 0)} hint="Settled purchase amount" accent="green" icon={<Wallet className="h-4 w-4" />} />
             <StatCard label="Outstanding Payable" value={inr(stats.due, 0)} hint="Balance payable to suppliers" accent={stats.due > 0 ? "red" : "green"} />
@@ -660,6 +703,9 @@ export function PurchasesManager({
               <div className="flex gap-2">
                 <input type="date" className="input" value={from} onChange={(e) => setFrom(e.target.value)} />
                 <input type="date" className="input" value={to} onChange={(e) => setTo(e.target.value)} />
+                <button type="button" className="btn-outline btn-sm shrink-0" onClick={() => void exportHistoryExcel()}>
+                  <FileDown className="h-3.5 w-3.5" /> Excel
+                </button>
               </div>
             </div>
           </div>
@@ -856,22 +902,67 @@ export function PurchasesManager({
               </div>
 
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-8">
-                <div><label className="label">Article</label><input className="input uppercase" value={selectedArticle} onChange={(e) => setSelectedArticle(e.target.value.toUpperCase())} /></div>
-                <div className="sm:col-span-2"><label className="label">Product Name</label><input className="input" value={selectedProductName} onChange={(e) => setSelectedProductName(e.target.value)} /></div>
-                <div><label className="label">Colour</label><input className="input" value={selectedColour} onChange={(e) => setSelectedColour(e.target.value)} /></div>
                 <div>
-                  <label className="label">Size (8*10)</label>
+                  <label className="label">Article *</label>
+                  <input
+                    className="input uppercase"
+                    placeholder="e.g. 1221"
+                    value={selectedArticle}
+                    onChange={(e) => {
+                      const art = e.target.value.toUpperCase();
+                      setSelectedArticle(art);
+                      const matched = articleGroups.find(
+                        (g) => g.articleNumber.trim().toLowerCase() === art.trim().toLowerCase(),
+                      );
+                      if (matched) {
+                        setSelectedProductId(matched.productId);
+                        setSelectedProductName(matched.name);
+                        if (!selectedColour.trim()) setSelectedColour(matched.colour);
+                        if (!selectedMrp) setSelectedMrp(matched.mrp);
+                        if (!selectedSalesRate && Number(matched.salesRate) > 0) setSelectedSalesRate(matched.salesRate);
+                      } else {
+                        setSelectedProductId(null);
+                      }
+                    }}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="label">Product Name *</label>
+                  <input
+                    className="input"
+                    placeholder="e.g. Walkaro Slipper"
+                    value={selectedProductName}
+                    onChange={(e) => setSelectedProductName(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="label">Colour</label>
+                  <input
+                    className="input"
+                    placeholder="Black"
+                    value={selectedColour}
+                    onChange={(e) => setSelectedColour(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="label">Size Series (8*10)</label>
                   <input
                     className="input"
                     value={selectedSizeRange}
-                    placeholder="8*10"
-                    onChange={(e) => setSelectedSizeRange(e.target.value)}
+                    placeholder="e.g. 7*10 or 6*9"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedSizeRange(val);
+                      if (/^\d+\s*[*xX-]\s*\d+$/.test(val.trim()) || /^\d{1,3}$/.test(val.trim())) {
+                        expandManualSizeRange(val);
+                      }
+                    }}
                     onBlur={(e) => { if (e.target.value.trim()) expandManualSizeRange(e.target.value); }}
                   />
                 </div>
                 <div><label className="label">Pur. Rate *</label><input type="number" min="0" step="0.01" className="input" value={selectedPurRate} onChange={(e) => setSelectedPurRate(e.target.value)} /></div>
+                <div><label className="label">Selling Price *</label><input type="number" min="0" step="0.01" className="input" placeholder="e.g. 250" value={selectedSalesRate} onChange={(e) => setSelectedSalesRate(e.target.value)} /></div>
                 <div><label className="label">Disc %</label><input type="number" min="0" max="100" step="0.01" className="input" value={selectedDisc} onChange={(e) => setSelectedDisc(e.target.value)} /></div>
-                <div><label className="label">GST %</label><input type="number" min="0" max="50" step="0.01" className="input" value={selectedGst} onChange={(e) => setSelectedGst(e.target.value)} /></div>
               </div>
 
               {sizeQuantities.length > 0 ? (
@@ -1063,6 +1154,32 @@ export function PurchasesManager({
         size="xl"
         footer={
           <>
+            <button
+              className="btn-outline btn-sm"
+              onClick={async () => {
+                if (!viewPurchase) return;
+                const XLSX = await import("xlsx");
+                const ws = XLSX.utils.json_to_sheet(
+                  (viewPurchase.items ?? []).map((it: any, idx: number) => ({
+                    "#": idx + 1,
+                    Article: it.article_number,
+                    Product: it.product_name,
+                    Colour: it.colour || "-",
+                    Size: it.size || "-",
+                    Qty: num(it.quantity),
+                    "Pur. Rate": num(it.purchase_rate),
+                    "Selling Price": num(it.sales_rate),
+                    "Disc %": num(it.discount_percent),
+                    Total: num(it.line_total),
+                  })),
+                );
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "Purchase");
+                XLSX.writeFile(wb, `${viewPurchase.purchase_number || "purchase"}.xlsx`);
+              }}
+            >
+              <FileDown className="h-3.5 w-3.5" /> Excel
+            </button>
             <button className="btn-outline btn-sm" onClick={() => window.print()}><Printer className="h-3.5 w-3.5" /> Print</button>
             <button className="btn-primary btn-sm" onClick={() => viewPurchase && downloadPdf("purchase-doc-sheet", `${viewPurchase.purchase_number || "purchase"}.pdf`)}><FileDown className="h-3.5 w-3.5" /> Download PDF</button>
           </>
@@ -1081,15 +1198,15 @@ export function PurchasesManager({
               </div>
             </div>
             <div className="my-3">
-              <strong>Supplier:</strong> {viewPurchase.supplier_name} {viewPurchase.supplier_gstin ? `(${viewPurchase.supplier_gstin})` : ""}
+              <strong>Supplier:</strong> {viewPurchase.supplier_name}
             </div>
             <table className="data-table">
-              <thead><tr><th>#</th><th>Article</th><th>Product</th><th>Colour</th><th>Size</th><th className="text-right">Qty</th><th className="text-right">Rate</th><th className="text-right">Total</th></tr></thead>
+              <thead><tr><th>#</th><th>Article</th><th>Product</th><th>Colour</th><th>Size</th><th className="text-right">Qty</th><th className="text-right">Pur. Rate</th><th className="text-right">Selling Price</th><th className="text-right">Disc%</th><th className="text-right">Total</th></tr></thead>
               <tbody>
                 {(viewPurchase.items ?? []).map((it: any, idx: number) => (
                   <tr key={it.id ?? idx}>
                     <td>{idx + 1}</td><td>{it.article_number}</td><td>{it.product_name}</td><td>{it.colour}</td><td>{it.size}</td>
-                    <td className="text-right">{it.quantity}</td><td className="text-right">{plainINR(it.purchase_rate)}</td><td className="text-right">{plainINR(it.line_total)}</td>
+                    <td className="text-right">{it.quantity}</td><td className="text-right">{plainINR(it.purchase_rate)}</td><td className="text-right">{plainINR(it.sales_rate)}</td><td className="text-right">{num(it.discount_percent)}%</td><td className="text-right">{plainINR(it.line_total)}</td>
                   </tr>
                 ))}
               </tbody>

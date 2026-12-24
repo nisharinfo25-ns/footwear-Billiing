@@ -393,10 +393,50 @@ export function BillHistoryTab({
   const [returnReason, setReturnReason] = useState("");
   const [returnBusy, setReturnBusy] = useState(false);
 
+  const [payTarget, setPayTarget] = useState<BillingListRow | null>(null);
+  const [payAmount, setPayAmount] = useState("");
+  const [payMethod, setPayMethod] = useState("cash");
+  const [payNotes, setPayNotes] = useState("");
+  const [payBusy, setPayBusy] = useState(false);
+
+  async function submitBillPayment() {
+    if (!payTarget || !payTarget.customer_id) return;
+    const amt = Number(payAmount);
+    if (!(amt > 0)) {
+      toast("Enter payment amount greater than zero.", "error");
+      return;
+    }
+    setPayBusy(true);
+    try {
+      const res = await fetch("/api/accounts/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invoiceId: payTarget.id,
+          customerId: payTarget.customer_id,
+          amount: amt,
+          method: payMethod,
+          paidAt: todayIST(),
+          notes: payNotes || `Payment for ${payTarget.invoice_number ?? "Bill"}`,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not record payment.");
+      toast("Payment received & ledger updated.");
+      setPayTarget(null);
+      await searchBills(q);
+      router.refresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not record payment.", "error");
+    } finally {
+      setPayBusy(false);
+    }
+  }
+
   async function searchBills(queryText: string) {
     setLoading(true);
     try {
-      const res = await fetch(`/api/invoices?mode=list&status=all&q=${encodeURIComponent(queryText)}`);
+      const res = await fetch(`/api/invoices?mode=list&status=all&q=${encodeURIComponent(queryText)}`, { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (res.ok && Array.isArray(data.rows)) {
         setRows(data.rows.filter((r: BillingListRow) => r.status !== "draft"));
@@ -542,6 +582,20 @@ export function BillHistoryTab({
                         <Link href={`/invoices/${r.id}`} className="btn-outline btn-sm">
                           <Printer className="h-3.5 w-3.5" /> View / Print
                         </Link>
+                        {r.status === "issued" && Number(r.balance_due) > 0 && r.customer_id ? (
+                          <button
+                            type="button"
+                            className="btn-primary btn-sm"
+                            onClick={() => {
+                              setPayTarget(r);
+                              setPayAmount(String(Number(r.balance_due).toFixed(2)));
+                              setPayMethod("cash");
+                              setPayNotes("");
+                            }}
+                          >
+                            Receive Payment
+                          </button>
+                        ) : null}
                         {r.status === "issued" ? (
                           <button
                             type="button"
@@ -651,6 +705,43 @@ export function BillHistoryTab({
             </div>
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(payTarget)}
+        onClose={() => setPayTarget(null)}
+        title={`Receive Payment · ${payTarget?.invoice_number ?? ""}`}
+        subtitle={payTarget ? `${payTarget.customer_name} · Balance Due: ${inr(payTarget.balance_due)}` : ""}
+        size="md"
+        footer={
+          <>
+            <button type="button" className="btn-outline btn-sm" onClick={() => setPayTarget(null)}>Cancel</button>
+            <button type="button" className="btn-primary btn-sm" onClick={() => void submitBillPayment()} disabled={payBusy}>
+              {payBusy ? <Spinner /> : null} Save Payment
+            </button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+          <div>
+            <label className="label">Amount (₹) *</label>
+            <input type="number" min="0.01" step="0.01" className="input" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+          </div>
+          <div>
+            <label className="label">Payment Mode</label>
+            <select className="select" value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
+              <option value="cash">Cash</option>
+              <option value="upi">UPI</option>
+              <option value="bank">Bank Transfer</option>
+              <option value="card">Card</option>
+              <option value="cheque">Cheque</option>
+            </select>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="label">Notes (Optional)</label>
+            <input className="input" value={payNotes} onChange={(e) => setPayNotes(e.target.value)} />
+          </div>
+        </div>
       </Modal>
     </>
   );

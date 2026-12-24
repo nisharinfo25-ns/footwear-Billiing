@@ -543,7 +543,7 @@ export function BillingWorkspace({
 
   async function refreshHistory() {
     try {
-      const res = await fetch("/api/invoices?mode=list&status=all");
+      const res = await fetch("/api/invoices?mode=list&status=all", { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (res.ok && Array.isArray(data.rows)) {
         setSalesHistory(data.rows.filter((r: BillingListRow) => r.status !== "draft"));

@@ -19,7 +19,7 @@ export default async function SuppliersPage() {
       .limit(300),
     supabase
       .from("supplier_ledger_entries")
-      .select("id, supplier_id, entry_date, entry_type, reference_no, description, payable_increase, payable_reduction, created_at")
+      .select("id, supplier_id, entry_date, entry_type, reference_id, reference_no, description, payable_increase, payable_reduction, created_at")
       .eq("company_id", session.companyId)
       .order("entry_date", { ascending: true })
       .order("created_at", { ascending: true })

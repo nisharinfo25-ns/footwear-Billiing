@@ -231,6 +231,8 @@ export function ManualStockEntryWorkspace({
       category: selectedCategory,
       colour: selectedColour,
       size: sq.size,
+      sizeSeries: selectedSizeRange || sq.size,
+      seriesSizes: sizeQuantities.map((x) => x.size),
       quantity: sq.qty,
       purchaseRate: selectedPurRate || "0",
       salesRate: selectedSalesRate || "0",

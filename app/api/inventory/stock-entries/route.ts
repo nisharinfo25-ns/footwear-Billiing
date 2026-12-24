@@ -65,6 +65,8 @@ export async function POST(request: NextRequest) {
           category: it.category || "",
           colour: it.colour || "",
           size: it.size || "",
+          sizeSeries: it.sizeSeries || it.size || "",
+          seriesSizes: Array.isArray(it.seriesSizes) ? it.seriesSizes : it.size ? [it.size] : [],
           quantity: Number(it.quantity || 0),
           purchaseRate: Number(it.purchaseRate || 0),
           salesRate: Number(it.salesRate || 0),

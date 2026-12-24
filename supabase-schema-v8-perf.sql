@@ -173,3 +173,183 @@ begin
   );
 end;
 $$;
+
+-- 3. Ensure rpc_save_manual_stock_entry also registers product_size_series without overwriting existing series
+create or replace function public.rpc_save_manual_stock_entry(p_payload jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_profile record;
+  v_idempotency text := nullif(trim(p_payload->>'idempotencyKey'), '');
+  v_entry_date date := coalesce(nullif(p_payload->>'entryDate', '')::date, current_date);
+  v_reason text := coalesce(nullif(trim(p_payload->>'reason'), ''), 'existing_physical');
+  v_remarks text := nullif(trim(p_payload->>'remarks'), '');
+  v_update_prices boolean := coalesce((p_payload->>'updateMasterPrices')::boolean, false);
+  v_fy text;
+  v_next_num int;
+  v_entry_no text;
+  v_entry_id uuid;
+  v_existing record;
+  v_item jsonb;
+  v_idx int := 0;
+  v_prod_id uuid;
+  v_var_id uuid;
+  v_article text;
+  v_prod_name text;
+  v_colour text;
+  v_size text;
+  v_size_series text;
+  v_qty numeric;
+  v_pur_rate numeric;
+  v_sales_rate numeric;
+  v_mrp numeric;
+  v_prev_stock numeric;
+  v_new_stock numeric;
+  v_total_qty numeric := 0;
+  v_mov_type text;
+begin
+  if v_user_id is null then raise exception 'Unauthorised'; end if;
+  select id, company_id, full_name, active into v_profile from public.profiles where id = v_user_id;
+  if not found or not v_profile.active then raise exception 'Profile not active'; end if;
+
+  if v_idempotency is not null then
+    select id, entry_number into v_existing from public.stock_entries
+    where company_id = v_profile.company_id and idempotency_key = v_idempotency limit 1;
+    if found then
+      return jsonb_build_object('id', v_existing.id, 'entryNumber', v_existing.entry_number, 'duplicate', true);
+    end if;
+  end if;
+
+  if extract(month from v_entry_date) >= 4 then
+    v_fy := extract(year from v_entry_date)::int::text || '-' || right((extract(year from v_entry_date)::int + 1)::text, 2);
+  else
+    v_fy := (extract(year from v_entry_date)::int - 1)::text || '-' || right(extract(year from v_entry_date)::int::text, 2);
+  end if;
+
+  insert into public.stock_entry_sequences (company_id, financial_year, prefix, next_number)
+  values (v_profile.company_id, v_fy, 'STK', 1) on conflict (company_id, financial_year, prefix) do nothing;
+  select next_number into v_next_num from public.stock_entry_sequences
+  where company_id = v_profile.company_id and financial_year = v_fy and prefix = 'STK' for update;
+  update public.stock_entry_sequences set next_number = v_next_num + 1, updated_at = now()
+  where company_id = v_profile.company_id and financial_year = v_fy and prefix = 'STK';
+  v_entry_no := 'STK/' || v_fy || '/' || lpad(v_next_num::text, 4, '0');
+
+  v_mov_type := case
+    when v_reason = 'opening' then 'opening'
+    when v_reason = 'adjustment' then 'adjustment'
+    else 'manual_stock_entry'
+  end;
+
+  insert into public.stock_entries (
+    company_id, entry_number, entry_date, reason, remarks, idempotency_key, created_by, created_by_name
+  ) values (
+    v_profile.company_id, v_entry_no, v_entry_date, v_reason, v_remarks, v_idempotency, v_profile.id, v_profile.full_name
+  ) returning id into v_entry_id;
+
+  for v_item in select * from jsonb_array_elements(coalesce(p_payload->'items', '[]'::jsonb))
+  loop
+    v_idx := v_idx + 1;
+    v_prod_id := nullif(trim(v_item->>'productId'), '')::uuid;
+    v_var_id := nullif(trim(v_item->>'variantId'), '')::uuid;
+    v_article := trim(coalesce(v_item->>'articleNumber', ''));
+    v_prod_name := trim(coalesce(v_item->>'productName', ''));
+    v_colour := trim(coalesce(v_item->>'colour', ''));
+    v_size := trim(coalesce(v_item->>'size', ''));
+    v_size_series := trim(coalesce(v_item->>'sizeSeries', v_size));
+    v_qty := coalesce((v_item->>'quantity')::numeric, 0);
+    v_pur_rate := coalesce((v_item->>'purchaseRate')::numeric, 0);
+    v_sales_rate := coalesce((v_item->>'salesRate')::numeric, 0);
+    v_mrp := coalesce((v_item->>'mrp')::numeric, 0);
+
+    if v_qty <= 0 then
+      raise exception 'Quantity must be greater than zero for "%"', coalesce(nullif(v_prod_name, ''), v_article, 'item');
+    end if;
+
+    if v_prod_id is null and v_article <> '' then
+      select id into v_prod_id from public.products
+      where company_id = v_profile.company_id and lower(article_number) = lower(v_article) limit 1;
+    end if;
+
+    if v_var_id is null and v_prod_id is not null then
+      select id into v_var_id from public.product_variants
+      where product_id = v_prod_id and lower(size) = lower(v_size) and lower(colour) = lower(v_colour)
+      limit 1;
+      if not found then
+        insert into public.product_variants (
+          company_id, product_id, size, colour, sku, mrp, purchase_rate, wholesale_rate, stock_quantity, active
+        ) values (
+          v_profile.company_id, v_prod_id, v_size, v_colour,
+          upper(v_article) || '-' || upper(coalesce(nullif(left(v_colour, 3), ''), 'STD')) || '-' || v_size,
+          nullif(v_mrp, 0), nullif(v_pur_rate, 0), nullif(v_sales_rate, 0), 0, true
+        ) returning id into v_var_id;
+      end if;
+    end if;
+
+    if v_var_id is null then
+      raise exception 'Product variant could not be resolved for "%"', coalesce(nullif(v_prod_name, ''), v_article, 'item');
+    end if;
+
+    if v_prod_id is not null and v_size_series <> '' then
+      insert into public.product_size_series (
+        company_id, product_id, article_number, product_name, colour, size_series, sizes, purchase_rate, selling_price, mrp
+      ) values (
+        v_profile.company_id, v_prod_id, upper(coalesce(nullif(v_article, ''), 'ART')), coalesce(nullif(v_prod_name, ''), 'Footwear Item'),
+        v_colour, v_size_series, coalesce(v_item->'seriesSizes', jsonb_build_array(v_size)),
+        v_pur_rate, v_sales_rate, v_mrp
+      )
+      on conflict (company_id, product_id, lower(colour), lower(size_series))
+      do update set
+        purchase_rate = case when v_update_prices and excluded.purchase_rate > 0 then excluded.purchase_rate else product_size_series.purchase_rate end,
+        selling_price = case when v_update_prices and excluded.selling_price > 0 then excluded.selling_price else product_size_series.selling_price end,
+        mrp = case when v_update_prices and excluded.mrp > 0 then excluded.mrp else product_size_series.mrp end,
+        updated_at = now();
+    end if;
+
+    select stock_quantity into v_prev_stock from public.product_variants
+    where id = v_var_id and company_id = v_profile.company_id for update;
+    if not found then raise exception 'Product variant not found'; end if;
+
+    v_new_stock := v_prev_stock + v_qty;
+    update public.product_variants
+    set stock_quantity = v_new_stock,
+        purchase_rate = case when v_update_prices and v_pur_rate > 0 then v_pur_rate else purchase_rate end,
+        wholesale_rate = case when v_update_prices and v_sales_rate > 0 then v_sales_rate else wholesale_rate end,
+        mrp = case when v_update_prices and v_mrp > 0 then v_mrp else mrp end,
+        updated_at = now()
+    where id = v_var_id;
+
+    insert into public.stock_entry_items (
+      company_id, stock_entry_id, line_no, product_id, variant_id, article_number, product_name,
+      brand, category, colour, size, quantity, purchase_rate, sales_rate, mrp
+    ) values (
+      v_profile.company_id, v_entry_id, v_idx, v_prod_id, v_var_id, v_article, v_prod_name,
+      nullif(trim(v_item->>'brand'), ''), nullif(trim(v_item->>'category'), ''), v_colour, v_size, v_qty, v_pur_rate, v_sales_rate, v_mrp
+    );
+
+    insert into public.stock_movements (
+      company_id, variant_id, movement_type, quantity, previous_stock, balance_after,
+      reference_type, reference_id, reference_number, notes, created_by
+    ) values (
+      v_profile.company_id, v_var_id, v_mov_type, v_qty, v_prev_stock, v_new_stock,
+      'stock_entry', v_entry_id, v_entry_no, coalesce(v_remarks, 'Manual Stock Entry ' || v_entry_no), v_profile.id
+    );
+
+    v_total_qty := v_total_qty + v_qty;
+  end loop;
+
+  update public.stock_entries set total_pairs = v_total_qty where id = v_entry_id;
+
+  insert into public.audit_logs (company_id, actor_id, actor_name, action, entity_type, entity_id, details)
+  values (
+    v_profile.company_id, v_profile.id, v_profile.full_name,
+    'stock_entry.created', 'stock_entry', v_entry_id,
+    jsonb_build_object('entryNumber', v_entry_no, 'reason', v_reason, 'totalPairs', v_total_qty)
+  );
+
+  return jsonb_build_object('id', v_entry_id, 'entryNumber', v_entry_no, 'totalPairs', v_total_qty, 'duplicate', false);
+end;
+$$;

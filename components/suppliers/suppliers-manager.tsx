@@ -42,6 +42,7 @@ export type SupplierLedgerEntry = {
   supplier_id: string;
   entry_date: string;
   entry_type: string;
+  reference_id?: string | null;
   reference_no: string | null;
   description: string | null;
   payable_increase: string | number;
@@ -60,6 +61,7 @@ export function SuppliersManager({
   const [query, setQuery] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [ledgerSupplier, setLedgerSupplier] = useState<SupplierRow | null>(null);
+  const [viewPurchase, setViewPurchase] = useState<any | null>(null);
   const [payOpen, setPayOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -118,14 +120,29 @@ export function SuppliersManager({
 
   const activeLedger = useMemo(() => {
     if (!ledgerSupplier) return [];
-    let running = 0;
-    return ledgerEntries
+    let running = Number(ledgerSupplier.opening_balance ?? 0);
+    const rows = ledgerEntries
       .filter((e) => e.supplier_id === ledgerSupplier.id)
       .map((e) => {
         running += num(e.payable_increase) - num(e.payable_reduction);
         return { ...e, running };
       });
+    return rows.reverse();
   }, [ledgerSupplier, ledgerEntries]);
+
+  async function openPurchaseFromLedger(purchaseId: string) {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/purchases?id=${encodeURIComponent(purchaseId)}`, { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) throw new Error(data?.error ?? "Could not load purchase.");
+      setViewPurchase(data);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not load purchase.", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function openNew() {
     setForm({
@@ -458,7 +475,19 @@ export function SuppliersManager({
                     <tr key={e.id}>
                       <td className="whitespace-nowrap">{formatDate(e.entry_date)}</td>
                       <td><Badge tone={e.entry_type === "purchase" ? "warning" : "success"}>{e.entry_type.replace("_", " ")}</Badge></td>
-                      <td className="font-semibold">{e.reference_no || "-"}</td>
+                      <td className="font-semibold">
+                        {e.entry_type === "purchase" && e.reference_id ? (
+                          <button
+                            type="button"
+                            className="text-blue-700 hover:underline"
+                            onClick={() => void openPurchaseFromLedger(e.reference_id!)}
+                          >
+                            {e.reference_no || "View Purchase"}
+                          </button>
+                        ) : (
+                          e.reference_no || "-"
+                        )}
+                      </td>
                       <td>{e.description || "-"}</td>
                       <td className="text-right">{num(e.payable_increase) > 0 ? inr(e.payable_increase) : "-"}</td>
                       <td className="text-right text-emerald-700">{num(e.payable_reduction) > 0 ? inr(e.payable_reduction) : "-"}</td>
@@ -503,6 +532,45 @@ export function SuppliersManager({
           <div><label className="label">Reference No.</label><input className="input" value={payForm.reference} onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} /></div>
           <div className="sm:col-span-2"><label className="label">Remarks</label><input className="input" value={payForm.notes} onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })} /></div>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(viewPurchase)}
+        onClose={() => setViewPurchase(null)}
+        title={`Purchase Details · ${viewPurchase?.purchase_number ?? ""}`}
+        size="xl"
+      >
+        {viewPurchase ? (
+          <div className="p-4 text-[12px]">
+            <div className="mb-3 flex flex-wrap justify-between gap-2 border-b border-ink-200 pb-2">
+              <div><strong>Supplier:</strong> {viewPurchase.supplier_name}</div>
+              <div><strong>Date:</strong> {formatDate(viewPurchase.purchase_date)}</div>
+              <div><strong>Total:</strong> {inr(viewPurchase.grand_total)} · <strong>Paid:</strong> {inr(viewPurchase.paid_amount)} · <strong>Due:</strong> {inr(viewPurchase.balance_due)}</div>
+            </div>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr><th>#</th><th>Article</th><th>Product</th><th>Colour</th><th>Size</th><th className="text-right">Qty</th><th className="text-right">Pur. Rate</th><th className="text-right">Selling Price</th><th className="text-right">Total</th></tr>
+                </thead>
+                <tbody>
+                  {(viewPurchase.items ?? []).map((it: any, idx: number) => (
+                    <tr key={it.id ?? idx}>
+                      <td>{idx + 1}</td>
+                      <td>{it.article_number}</td>
+                      <td>{it.product_name}</td>
+                      <td>{it.colour || "-"}</td>
+                      <td>{it.size || "-"}</td>
+                      <td className="text-right">{it.quantity}</td>
+                      <td className="text-right">{inr(it.purchase_rate)}</td>
+                      <td className="text-right">{inr(it.sales_rate)}</td>
+                      <td className="text-right font-semibold">{inr(it.line_total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );
