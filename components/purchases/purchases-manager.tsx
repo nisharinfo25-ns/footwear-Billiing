@@ -78,30 +78,39 @@ export function PurchasesManager({
   variants,
   companyStateCode,
   companyName,
+  initialLoadError = null,
 }: {
   purchases: PurchaseRow[];
   suppliers: SupplierOption[];
   variants: ProductSearchRow[];
   companyStateCode: string;
   companyName: string;
+  initialLoadError?: string | null;
 }) {
   const router = useRouter();
   const [purchaseList, setPurchaseList] = useState<PurchaseRow[]>(purchases);
+  const [loadError, setLoadError] = useState<string | null>(initialLoadError);
   const [tab, setTab] = useState<"history" | "entry">("history");
 
   useEffect(() => {
     setPurchaseList(purchases);
-  }, [purchases]);
+    setLoadError(initialLoadError);
+  }, [purchases, initialLoadError]);
 
   async function refreshPurchases() {
     try {
       const res = await fetch("/api/purchases", { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && Array.isArray(data.items)) {
+      if (!res.ok) {
+        setLoadError(data.error ?? "Failed to load purchase history.");
+        return;
+      }
+      if (Array.isArray(data.items)) {
         setPurchaseList(data.items);
+        setLoadError(null);
       }
     } catch {
-      /* ignore */
+      setLoadError("Network error while loading purchase history.");
     }
   }
   const [q, setQ] = useState("");
@@ -711,7 +720,14 @@ export function PurchasesManager({
           </div>
 
           <section className="card mt-4">
-            {filtered.length === 0 ? (
+            {loadError ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 p-4 text-[13px] text-red-700 bg-red-50 rounded-md">
+                <span>Could not load purchase history: {loadError}</span>
+                <button type="button" className="btn-outline btn-sm" onClick={() => void refreshPurchases()}>
+                  Retry
+                </button>
+              </div>
+            ) : filtered.length === 0 ? (
               <EmptyState
                 icon={<ShoppingBag className="h-5 w-5" />}
                 title="No purchases found"

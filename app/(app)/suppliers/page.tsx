@@ -13,7 +13,7 @@ export default async function SuppliersPage() {
   const [{ data: supRows }, { data: ledgerRows }] = await Promise.all([
     supabase
       .from("suppliers")
-      .select("id, name, gstin, phone, email, address, state, state_code, pin_code, opening_balance, active")
+      .select("id, name, supplier_code, gstin, pan, contact_person, phone, email, address, state, state_code, opening_balance, payment_terms, bank_name, bank_account_no, ifsc_code, notes, active")
       .eq("company_id", session.companyId)
       .order("name", { ascending: true })
       .limit(300),

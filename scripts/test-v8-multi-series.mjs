@@ -152,7 +152,28 @@ try {
   const dashRes = await db.query(`select public.rpc_dashboard_summary('2026-06-02', '2026-05-20', 6) as d`);
   assert.equal(Number(dashRes.rows[0].d.totalStockPairs), 60);
 
-  console.log("PASS V8: Article 1221 single master, multi-series (7*10 @ 250, 6*9 @ 230), overlapping stock [5,15,15,15,10]=60, rpc_dashboard_summary OK");
+  // Verify exact column projections used in PurchasesPage, InventoryPage, and SuppliersPage
+  const purPageCheck = await db.query(
+    `select id, purchase_number, purchase_date, supplier_id, supplier_name, supplier_gstin, supplier_invoice_no, supplier_invoice_date, supply_type, total_pairs, subtotal, discount_total, taxable_total, cgst_total, sgst_total, igst_total, gst_total, round_off, grand_total, paid_amount, balance_due, payment_mode, payment_status, status, remarks, created_at
+     from public.purchases where company_id=$1 order by purchase_date desc, created_at desc limit 50`,
+    [COMPANY_ID],
+  );
+  assert.equal(purPageCheck.rows.length, 2, "Both purchases must be returned by PurchasesPage query");
+  assert.equal(Number(purPageCheck.rows[1].total_pairs), 40);
+  assert.equal(Number(purPageCheck.rows[1].grand_total), 8000);
+
+  await db.query(
+    `select id, entry_number, entry_date, reason, remarks, status, total_pairs, total_value, created_at
+     from public.stock_entries where company_id=$1 limit 50`,
+    [COMPANY_ID],
+  );
+  await db.query(
+    `select id, name, supplier_code, gstin, pan, contact_person, phone, email, address, state, state_code, opening_balance, payment_terms, bank_name, bank_account_no, ifsc_code, notes, active
+     from public.suppliers where company_id=$1 limit 300`,
+    [COMPANY_ID],
+  );
+
+  console.log("PASS V8: Article 1221 single master, multi-series (7*10 @ 250, 6*9 @ 230), overlapping stock [5,15,15,15,10]=60, PurchasesPage/InventoryPage/SuppliersPage projections & rpc_dashboard_summary OK");
 } finally {
   await db.close();
 }

@@ -46,7 +46,7 @@ export default async function InventoryPage() {
         try {
           return await supabase
             .from("stock_entries")
-            .select("id, entry_number, entry_date, reason, remarks, status, total_quantity, created_at, items:stock_entry_items(id, article_number, product_name, colour, size, quantity, purchase_rate, sales_rate, mrp)")
+            .select("id, entry_number, entry_date, reason, remarks, status, total_pairs, total_value, created_at, items:stock_entry_items(id, article_number, product_name, colour, size, quantity, purchase_rate, sales_rate, mrp)")
             .eq("company_id", companyId)
             .order("entry_date", { ascending: false })
             .order("created_at", { ascending: false })

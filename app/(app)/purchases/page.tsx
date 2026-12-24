@@ -11,14 +11,14 @@ export default async function PurchasesPage() {
   if (!session) return null;
 
   const supabase = await createSupabaseServerClient();
-  const [{ data: purRows }, { data: supRows }, { data: varRows }] = await Promise.all([
+  const [purRes, supRes, varRes] = await Promise.all([
     supabase
       .from("purchases")
-      .select("id, purchase_number, purchase_date, supplier_id, supplier_name, supplier_gstin, supplier_invoice_no, supplier_invoice_date, supply_type, total_pairs, subtotal, discount_total, taxable_total, gst_total, tax_total, grand_total, paid_amount, balance_due, payment_mode, payment_status, status, remarks, created_at")
+      .select("id, purchase_number, purchase_date, supplier_id, supplier_name, supplier_gstin, supplier_invoice_no, supplier_invoice_date, supply_type, total_pairs, subtotal, discount_total, taxable_total, cgst_total, sgst_total, igst_total, gst_total, round_off, grand_total, paid_amount, balance_due, payment_mode, payment_status, status, remarks, created_at")
       .eq("company_id", session.companyId)
       .order("purchase_date", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(60),
+      .limit(50),
     supabase
       .from("suppliers")
       .select("id, name, gstin, state_code")
@@ -37,6 +37,13 @@ export default async function PurchasesPage() {
       .eq("products.active", true)
       .limit(500),
   ]);
+
+  if (purRes.error) {
+    console.error("[PurchasesPage] Failed to load purchases:", purRes.error.message);
+  }
+  const purRows = purRes.data;
+  const supRows = supRes.data;
+  const varRows = varRes.data;
 
   const variants: ProductSearchRow[] = (varRows ?? []).map((v: any) => ({
     variant_id: v.id,
@@ -63,6 +70,7 @@ export default async function PurchasesPage() {
       variants={variants}
       companyStateCode={session.settings.state_code}
       companyName={session.companyName}
+      initialLoadError={purRes.error ? purRes.error.message : null}
     />
   );
 }
