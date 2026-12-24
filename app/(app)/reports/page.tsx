@@ -57,6 +57,7 @@ export default async function ReportsPage({
     openingStockPairs?: number;
     purchaseStockInPairs?: number;
     adjustmentPairs?: number;
+    customerLedgers?: Array<{ name: string; opening: number; billed: number; received: number; closing: number }>;
     movements: Array<{ date: string; article: string; product: string; type: string; qty: number; ref: string }>;
   } = {
     purchaseCount: 0,
@@ -143,6 +144,45 @@ export default async function ReportsPage({
     const openingStockPairs = movList.filter((m: any) => m.type === "opening").reduce((s: number, m: any) => s + m.qty, 0);
     const purchaseStockInPairs = movList.filter((m: any) => m.type === "purchase").reduce((s: number, m: any) => s + m.qty, 0);
     const adjustmentPairs = movList.filter((m: any) => m.type === "adjustment" || m.type === "reversal").reduce((s: number, m: any) => s + m.qty, 0);
+
+    // All Customers Ledger Summary (opening before 'from' + period billed/received + closing)
+    let customerLedgers: Array<{ name: string; opening: number; billed: number; received: number; closing: number }> = [];
+    try {
+      const [{ data: custRows }, { data: ledRows }] = await Promise.all([
+        supabase.from("customers").select("id, name, opening_balance").eq("company_id", companyId).eq("active", true).order("name").limit(2000),
+        supabase.from("customer_ledger_entries").select("customer_id, entry_date, debit, credit").eq("company_id", companyId).limit(10000),
+      ]);
+      const byCust = new Map<string, { opening: number; billed: number; received: number }>();
+      for (const c of custRows ?? []) {
+        byCust.set(c.id, { opening: Number(c.opening_balance ?? 0), billed: 0, received: 0 });
+      }
+      for (const e of ledRows ?? []) {
+        const cur = byCust.get(e.customer_id);
+        if (!cur) continue;
+        const dt = String(e.entry_date ?? "");
+        const deb = Number(e.debit ?? 0);
+        const cred = Number(e.credit ?? 0);
+        if (from && dt < from) {
+          cur.opening += deb - cred;
+        } else if (!to || dt <= to) {
+          cur.billed += deb;
+          cur.received += cred;
+        }
+      }
+      customerLedgers = (custRows ?? []).map((c: any) => {
+        const cur = byCust.get(c.id) ?? { opening: 0, billed: 0, received: 0 };
+        return {
+          name: c.name,
+          opening: cur.opening,
+          billed: cur.billed,
+          received: cur.received,
+          closing: cur.opening + cur.billed - cur.received,
+        };
+      });
+    } catch {
+      customerLedgers = [];
+    }
+
     extras = {
       purchaseCount: purRows.length,
       purchaseTotal: purchaseTotal.toFixed(2),
@@ -155,6 +195,7 @@ export default async function ReportsPage({
       openingStockPairs,
       purchaseStockInPairs,
       adjustmentPairs,
+      customerLedgers,
       movements: movList,
     };
 

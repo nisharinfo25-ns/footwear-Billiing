@@ -150,7 +150,7 @@ export function CustomersManager({
       running += e.debit - e.credit;
       rows.push({ ...e, running });
     }
-    return rows;
+    return rows.reverse();
   }, [ledgerCustomer, ledgerEntries]);
 
   const filtered = useMemo(() => {

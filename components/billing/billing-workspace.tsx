@@ -602,7 +602,7 @@ export function BillingWorkspace({
       if (!res.ok) throw new Error(data.error ?? "Could not save the bill.");
 
       if (status === "draft") {
-        toast(data.duplicate ? "Draft already saved." : "Draft saved.");
+        toast(data.duplicate ? "Quotation already generated." : `Quotation ${data.invoiceNumber ?? ""} generated (no stock/ledger impact).`);
         setDraftId(data.id);
         if (printAfter) router.push(`/invoices/${data.id}?print=1`);
         else router.refresh();
@@ -677,8 +677,8 @@ export function BillingWorkspace({
             <button type="button" className="btn-outline btn-sm" onClick={clearBill} disabled={busy !== null}>
               Clear (F2)
             </button>
-            <button type="button" className="btn-outline btn-sm" onClick={() => save("draft")} disabled={busy !== null}>
-              {busy === "draft" ? <Spinner /> : <Save className="h-3.5 w-3.5" />} Save Draft
+            <button type="button" className="btn-outline btn-sm" onClick={() => save("draft", true)} disabled={busy !== null}>
+              {busy === "draft" ? <Spinner /> : <Save className="h-3.5 w-3.5" />} Generate Quotation
             </button>
             <button type="button" className="btn-dark btn-sm" onClick={() => save("issued", true)} disabled={busy !== null}>
               {busy === "issued" ? <Spinner /> : <Printer className="h-3.5 w-3.5" />} Save &amp; Print (F10)
@@ -693,7 +693,7 @@ export function BillingWorkspace({
       <div className="mb-4 flex flex-wrap gap-1.5 border-b border-ink-200 pb-2">
         {[
           { id: "sales" as const, label: "1. Billing" },
-          { id: "drafts" as const, label: "2. Drafts & Quotations" },
+          { id: "drafts" as const, label: "2. Quotation History" },
           { id: "history" as const, label: `3. Bill History (${salesHistory.length})` },
         ].map((tab) => (
           <button

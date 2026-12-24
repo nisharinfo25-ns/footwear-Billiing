@@ -100,7 +100,8 @@ export function InvoiceDocument({
   const isDemoUnconfigured = !cancelled && (!company.gstin || company.name === "Not configured");
   const words = invoice.amount_in_words || numberToIndianWords(invoice.grand_total);
   const totalPairs = items.reduce((sum, item) => sum.plus(d(item.base_quantity || item.quantity)), d(0));
-  const isSimpleBill = (invoice as any).bill_type === "sales_bill" && Number(invoice.gst_total ?? 0) === 0;
+  const isQuotation = invoice.status === "draft";
+  const isSimpleBill = ((invoice as any).bill_type === "sales_bill" && Number(invoice.gst_total ?? 0) === 0) || isQuotation;
 
   const colWidths = isSimpleBill
     ? ["5%", "14%", "26%", "12%", "11%", "8%", "8%", "6%", "10%"]
@@ -134,10 +135,12 @@ export function InvoiceDocument({
           <div className="inv-company-center">
             <h1>{company.name}</h1>
             {addr(company) ? <div className="inv-address">{addr(company)}</div> : null}
-            <div className="inv-legal">
-              GSTIN: {company.gstin || "NOT CONFIGURED"}
-              {company.state_code ? `  |  State Code: ${company.state_code}` : ""}
-            </div>
+            {!isSimpleBill ? (
+              <div className="inv-legal">
+                GSTIN: {company.gstin || "NOT CONFIGURED"}
+                {company.state_code ? `  |  State Code: ${company.state_code}` : ""}
+              </div>
+            ) : null}
             <div className="inv-address">
               {[
                 company.phone ? `Ph: ${company.phone}` : null,
@@ -149,18 +152,18 @@ export function InvoiceDocument({
           </div>
           <div className="inv-header-right">
             <div className="inv-doc-badge">
-              {invoice.status === "draft" ? "QUOTATION" : cancelled ? "CANCELLED" : isSimpleBill ? "BILL / ESTIMATE" : "TAX INVOICE"}
+              {isQuotation ? "QUOTATION" : cancelled ? "CANCELLED" : isSimpleBill ? "SALES BILL" : "TAX INVOICE"}
             </div>
             <div className="inv-doc-meta">
               <div>
-                <span>{invoice.status === "draft" ? "Quotation No:" : isSimpleBill ? "Bill No:" : "Invoice No:"}</span>{" "}
-                <strong>{invoice.invoice_number ?? `QTN-${invoice.id.slice(0, 6).toUpperCase()}`}</strong>
+                <span>{isQuotation ? "Quotation No:" : isSimpleBill ? "Bill No:" : "Invoice No:"}</span>{" "}
+                <strong>{invoice.invoice_number ?? `QT-${invoice.id.slice(0, 6).toUpperCase()}`}</strong>
               </div>
               <div>
                 <span>Date:</span> <strong>{formatDate(invoice.invoice_date)}</strong>
               </div>
               {!isSimpleBill ? (
-                <div className="inv-copy-tag">{invoice.status === "draft" ? "Quotation / Estimate" : "Original for Recipient"}</div>
+                <div className="inv-copy-tag">Original for Recipient</div>
               ) : null}
             </div>
           </div>
@@ -169,31 +172,37 @@ export function InvoiceDocument({
         {/* Receiver & Consignee */}
         <div className="inv-parties">
           <div className="inv-party">
-            <div className="party-head">Details of Receiver | Billed To</div>
+            <div className="party-head">{isSimpleBill ? "Customer Details" : "Details of Receiver | Billed To"}</div>
             <div className="party-name">{invoice.customer_name}</div>
-            <div className="party-line">{invoice.billing_address || "-"}</div>
-            <div className="party-line">
-              {[invoice.billing_state, invoice.billing_pin_code].filter(Boolean).join(" - ") || "-"}
-              {invoice.billing_state_code ? ` (State Code: ${invoice.billing_state_code})` : ""}
-            </div>
-            <div className="party-line party-gstin">GSTIN/UIN: {invoice.customer_gstin || "Unregistered"}</div>
-            <div className="party-line">
-              {invoice.customer_phone ? `Ph: ${invoice.customer_phone}` : "\u00a0"}
-            </div>
+            {invoice.billing_address ? <div className="party-line">{invoice.billing_address}</div> : null}
+            {!isSimpleBill ? (
+              <>
+                <div className="party-line">
+                  {[invoice.billing_state, invoice.billing_pin_code].filter(Boolean).join(" - ") || "-"}
+                  {invoice.billing_state_code ? ` (State Code: ${invoice.billing_state_code})` : ""}
+                </div>
+                <div className="party-line party-gstin">GSTIN/UIN: {invoice.customer_gstin || "Unregistered"}</div>
+              </>
+            ) : null}
+            {invoice.customer_phone ? <div className="party-line">Ph: {invoice.customer_phone}</div> : null}
           </div>
           <div className="inv-party">
-            <div className="party-head">Details of Consignee | Delivered To</div>
+            <div className="party-head">{isSimpleBill ? "Transport & Delivery" : "Details of Consignee | Delivered To"}</div>
             <div className="party-name">{invoice.customer_name}</div>
-            <div className="party-line">{invoice.shipping_address || invoice.billing_address || "-"}</div>
-            <div className="party-line">
-              {[invoice.shipping_state, invoice.shipping_pin_code].filter(Boolean).join(" - ") || "-"}
-              {invoice.shipping_state_code ? ` (State Code: ${invoice.shipping_state_code})` : ""}
-            </div>
-            <div className="party-line party-gstin">GSTIN/UIN: {invoice.customer_gstin || "Unregistered"}</div>
+            {!isSimpleBill ? (
+              <>
+                <div className="party-line">{invoice.shipping_address || invoice.billing_address || "-"}</div>
+                <div className="party-line">
+                  {[invoice.shipping_state, invoice.shipping_pin_code].filter(Boolean).join(" - ") || "-"}
+                  {invoice.shipping_state_code ? ` (State Code: ${invoice.shipping_state_code})` : ""}
+                </div>
+                <div className="party-line party-gstin">GSTIN/UIN: {invoice.customer_gstin || "Unregistered"}</div>
+              </>
+            ) : null}
             <div className="party-line">
               <strong>Transport:</strong> {transport.transporter_name || "Pending"}
               {showTransport && transport.vehicle_number ? `  |  Veh: ${transport.vehicle_number}` : ""}
-              {invoice.place_of_supply_code
+              {!isSimpleBill && invoice.place_of_supply_code
                 ? `  |  Place of Supply: ${stateName(invoice.place_of_supply_code) || invoice.place_of_supply || "-"} (${invoice.place_of_supply_code})`
                 : ""}
             </div>
@@ -312,32 +321,42 @@ export function InvoiceDocument({
             )}
           </tbody>
           <tfoot>
-            <tr>
-              <td className="ctr" colSpan={4}>
-                Total
-              </td>
-              <td className="num">
-                {qty(items.reduce((sum, item) => sum.plus(d(item.quantity)), d(0)).toFixed(2))}
-              </td>
-              <td />
-              <td />
-              <td />
-              <td className="num">{money(invoice.discount_total)}</td>
-              <td className="num">{money(invoice.taxable_total)}</td>
-              {isInter ? (
-                <>
-                  <td />
-                  <td className="num">{money(invoice.igst_total)}</td>
-                </>
-              ) : (
-                <>
-                  <td />
-                  <td className="num">{money(invoice.cgst_total)}</td>
-                  <td />
-                  <td className="num">{money(invoice.sgst_total)}</td>
-                </>
-              )}
-            </tr>
+            {isSimpleBill ? (
+              <tr>
+                <td className="ctr" colSpan={5}>Total</td>
+                <td className="num">{qty(items.reduce((sum, item) => sum.plus(d(item.quantity)), d(0)).toFixed(2))}</td>
+                <td />
+                <td className="num">{money(invoice.discount_total)}</td>
+                <td className="num">{money(invoice.grand_total)}</td>
+              </tr>
+            ) : (
+              <tr>
+                <td className="ctr" colSpan={4}>
+                  Total
+                </td>
+                <td className="num">
+                  {qty(items.reduce((sum, item) => sum.plus(d(item.quantity)), d(0)).toFixed(2))}
+                </td>
+                <td />
+                <td />
+                <td />
+                <td className="num">{money(invoice.discount_total)}</td>
+                <td className="num">{money(invoice.taxable_total)}</td>
+                {isInter ? (
+                  <>
+                    <td />
+                    <td className="num">{money(invoice.igst_total)}</td>
+                  </>
+                ) : (
+                  <>
+                    <td />
+                    <td className="num">{money(invoice.cgst_total)}</td>
+                    <td />
+                    <td className="num">{money(invoice.sgst_total)}</td>
+                  </>
+                )}
+              </tr>
+            )}
           </tfoot>
         </table>
 
@@ -367,6 +386,11 @@ export function InvoiceDocument({
                 </div>
               </div>
             ) : null}
+            {isQuotation ? (
+              <div className="inv-terms-clean" style={{ fontWeight: 600 }}>
+                This quotation is an estimate and is not a sales invoice.
+              </div>
+            ) : null}
             {showTerms && (invoice.terms || company.terms) ? (
               <div className="inv-terms-clean">
                 <strong>Business Terms:</strong>{" "}
@@ -377,7 +401,12 @@ export function InvoiceDocument({
 
           <div className="inv-lower-right-clean">
             <div className="inv-summary-clean">
-              {isSimpleBill ? (
+              {isQuotation ? (
+                <div className="inv-summary-row grand">
+                  <span>Net Quotation Amount</span>
+                  <span className="val">₹ {money(invoice.grand_total)}</span>
+                </div>
+              ) : isSimpleBill ? (
                 <>
                   <div className="inv-summary-row grand">
                     <span>Net Bill Amount</span>

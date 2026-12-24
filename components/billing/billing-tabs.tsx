@@ -332,7 +332,7 @@ export function DraftsQuotationsTab({
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td className="font-semibold text-ink-900">QTN-{r.id.slice(0, 6).toUpperCase()}</td>
+                  <td className="font-semibold text-ink-900">{r.invoice_number || `QT-${r.id.slice(0, 6).toUpperCase()}`}</td>
                   <td>{formatDate(r.invoice_date)}</td>
                   <td>
                     <div className="font-medium text-ink-900">{r.customer_name}</div>
@@ -354,10 +354,9 @@ export function DraftsQuotationsTab({
                       <button
                         type="button"
                         className="btn-primary btn-sm"
-                        disabled={busyId === r.id}
-                        onClick={() => void convertToSale(r.id)}
+                        onClick={() => onEditDraft(r.id)}
                       >
-                        {busyId === r.id ? <Spinner /> : <CheckCircle2 className="h-3.5 w-3.5" />} Convert to Sale
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Convert to Bill
                       </button>
                       <button
                         type="button"

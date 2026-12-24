@@ -116,6 +116,7 @@ export function ReportsWorkspace({
     openingStockPairs?: number;
     purchaseStockInPairs?: number;
     adjustmentPairs?: number;
+    customerLedgers?: Array<{ name: string; opening: number; billed: number; received: number; closing: number }>;
     movements: Array<{ date: string; article: string; product: string; type: string; qty: number; ref: string }>;
   };
   from: string;
@@ -238,6 +239,22 @@ export function ReportsWorkspace({
         ),
         "Stock",
       );
+
+      if (extras?.customerLedgers && extras.customerLedgers.length > 0) {
+        XLSX.utils.book_append_sheet(
+          workbook,
+          XLSX.utils.json_to_sheet(
+            extras.customerLedgers.map((c) => ({
+              Customer: c.name,
+              Opening_Balance: c.opening,
+              Total_Billed: c.billed,
+              Total_Received: c.received,
+              Closing_Balance: c.closing,
+            })),
+          ),
+          "All Customers Ledger",
+        );
+      }
 
       const suffix = `${from || "all"}_${to || "all"}`;
       XLSX.writeFile(workbook, `sales-report-${suffix}.xlsx`);
@@ -594,6 +611,34 @@ export function ReportsWorkspace({
                   </tr>
                 </tbody>
               </table>
+
+              {extras.customerLedgers && extras.customerLedgers.length > 0 ? (
+                <>
+                  <h2 style={{ fontSize: "10pt", margin: "5mm 0 1.5mm" }}>All Customers Ledger Summary</h2>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Customer</th>
+                        <th className="num">Opening</th>
+                        <th className="num">Billed (Debit)</th>
+                        <th className="num">Received (Credit)</th>
+                        <th className="num">Closing Balance</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {extras.customerLedgers.map((c, i) => (
+                        <tr key={`${c.name}-${i}`}>
+                          <td>{c.name}</td>
+                          <td className="num">{inr(c.opening)}</td>
+                          <td className="num">{inr(c.billed)}</td>
+                          <td className="num">{inr(c.received)}</td>
+                          <td className="num"><strong>{inr(c.closing)}</strong></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </>
+              ) : null}
 
               <h2 style={{ fontSize: "10pt", margin: "5mm 0 1.5mm" }}>Recent Stock Movement Activity</h2>
               <table>
