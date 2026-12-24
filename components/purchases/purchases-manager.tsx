@@ -161,11 +161,17 @@ export function PurchasesManager({
         name: v.name,
         colour: v.colour || "",
         hsn: v.hsn_code,
-        mrp: String(v.mrp ?? 0),
-        salesRate: String(v.wholesale_rate ?? 0),
+        mrp: String(Number(v.mrp ?? 0)),
+        salesRate: String(Number(v.wholesale_rate ?? 0)),
         gst: String(v.gst_rate ?? 5),
         variants: [],
       };
+      if (Number(existing.salesRate) <= 0 && Number(v.wholesale_rate ?? 0) > 0) {
+        existing.salesRate = String(Number(v.wholesale_rate));
+      }
+      if (Number(existing.mrp) <= 0 && Number(v.mrp ?? 0) > 0) {
+        existing.mrp = String(Number(v.mrp));
+      }
       existing.variants.push(v);
       map.set(key, existing);
     }

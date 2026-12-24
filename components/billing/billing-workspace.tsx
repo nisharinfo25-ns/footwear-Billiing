@@ -294,7 +294,7 @@ export function BillingWorkspace({
   // Preload lightweight series catalog once for <5ms local search
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/products/search?q=", { signal: controller.signal })
+    fetch("/api/products/search?q=", { signal: controller.signal, cache: "no-store" })
       .then((r) => r.json())
       .then((data) => {
         if (Array.isArray(data.series)) {
@@ -357,6 +357,7 @@ export function BillingWorkspace({
       try {
         const res = await fetch(`/api/products/search?q=${encodeURIComponent(q)}`, {
           signal: controller.signal,
+          cache: "no-store",
         });
         if (controller.signal.aborted || reqId !== searchReqIdRef.current) return;
         const data = await res.json().catch(() => null);
@@ -442,6 +443,7 @@ export function BillingWorkspace({
       stock: sz.stock_quantity,
     }));
     const defaultTotal = sizeQuantities.reduce((s, sq) => s + Number(sq.qty), 0);
+    const parsedPrice = Number(row.selling_price ?? 0);
     const key = `${row.key}-${Date.now()}`;
     const newLine: Line = {
       key,
@@ -455,7 +457,7 @@ export function BillingWorkspace({
       sizeQuantities,
       mrp: String(row.mrp ?? 0),
       qty: String(defaultTotal),
-      rate: String(row.selling_price ?? 0),
+      rate: parsedPrice > 0 ? String(parsedPrice) : "",
       discount: "0",
     };
     pendingFocusKeyRef.current = key;
@@ -563,6 +565,14 @@ export function BillingWorkspace({
     }
     if (status === "issued") {
       for (const line of lines) {
+        if (!(Number(line.rate) > 0)) {
+          toast(
+            `Selling Price Not Set for ${line.article} (${line.sizeSeries}). Enter a valid selling price before completing the bill.`,
+            "error",
+          );
+          focusAndSelect(rateRefs.current.get(line.key));
+          return;
+        }
         for (const sq of line.sizeQuantities) {
           const qNum = Number(sq.qty) || 0;
           if (qNum <= 0) continue;
@@ -1016,7 +1026,11 @@ export function BillingWorkspace({
                               </span>
                             </span>
                             <span className="flex shrink-0 items-center gap-3 text-right">
-                              <span className="text-[12px] font-semibold text-ink-900">₹{plainINR(row.selling_price)}</span>
+                              {Number(row.selling_price) > 0 ? (
+                                <span className="text-[12px] font-semibold text-ink-900">₹{plainINR(row.selling_price)}</span>
+                              ) : (
+                                <span className="text-[11px] font-semibold text-amber-700">Price Not Set</span>
+                              )}
                               <span className={`text-[10.5px] font-semibold ${totalStock <= 0 ? "text-red-600" : "text-emerald-700"}`}>
                                 {totalStock} pairs
                               </span>
@@ -1149,7 +1163,10 @@ export function BillingWorkspace({
                               type="number"
                               min="0"
                               step="0.01"
-                              className="input h-8 w-[80px] px-1.5 text-[11px]"
+                              placeholder="0.00"
+                              className={`input h-8 w-[84px] px-1.5 text-[11px] ${
+                                !(Number(line.rate) > 0) ? "border-amber-500 bg-amber-50/40" : ""
+                              }`}
                               value={line.rate}
                               onChange={(e) => updateLine(line.key, { rate: e.target.value })}
                               onKeyDown={(e) => {
@@ -1160,6 +1177,11 @@ export function BillingWorkspace({
                                 }
                               }}
                             />
+                            {!(Number(line.rate) > 0) ? (
+                              <div className="mt-0.5 text-[9.5px] font-semibold text-amber-700">
+                                Selling Price Not Set
+                              </div>
+                            ) : null}
                           </td>
                           <td className="border-b border-ink-100 px-1 py-2">
                             <input

@@ -49,6 +49,13 @@ function buildSeriesFromItems(
     );
     const sizeList = expandSizes(s.size_series, s.sizes, matchingVars);
 
+    const seriesPrice = Number(s.selling_price ?? 0);
+    const varWithPrice = matchingVars.find((v) => Number(v.wholesale_rate ?? 0) > 0);
+    const effectivePrice = seriesPrice > 0 ? seriesPrice : Number(varWithPrice?.wholesale_rate ?? 0);
+    const seriesMrp = Number(s.mrp ?? 0);
+    const varWithMrp = matchingVars.find((v) => Number(v.mrp ?? 0) > 0);
+    const effectiveMrp = seriesMrp > 0 ? seriesMrp : Number(varWithMrp?.mrp ?? 0);
+
     seriesMap.set(key, {
       key,
       product_id: s.product_id,
@@ -56,8 +63,8 @@ function buildSeriesFromItems(
       name: s.product_name,
       colour: s.colour || "",
       size_series: s.size_series,
-      selling_price: String(s.selling_price || matchingVars[0]?.wholesale_rate || 0),
-      mrp: String(s.mrp || matchingVars[0]?.mrp || 0),
+      selling_price: String(effectivePrice),
+      mrp: String(effectiveMrp),
       sizes: sizeList.map((sz) => {
         const mv = matchingVars.find((v) => v.size.trim().toLowerCase() === sz.trim().toLowerCase());
         return {
@@ -84,10 +91,16 @@ function buildSeriesFromItems(
         name: v.name,
         colour: v.colour || "",
         size_series: existingRange || v.size || "STD",
-        selling_price: String(v.wholesale_rate ?? 0),
-        mrp: String(v.mrp ?? 0),
+        selling_price: String(Number(v.wholesale_rate ?? 0)),
+        mrp: String(Number(v.mrp ?? 0)),
         sizes: [],
       };
+      if (Number(cur.selling_price) <= 0 && Number(v.wholesale_rate ?? 0) > 0) {
+        cur.selling_price = String(Number(v.wholesale_rate));
+      }
+      if (Number(cur.mrp) <= 0 && Number(v.mrp ?? 0) > 0) {
+        cur.mrp = String(Number(v.mrp));
+      }
       if (!cur.sizes.some((x: any) => x.size.toLowerCase() === v.size.toLowerCase())) {
         cur.sizes.push({ size: v.size, variant_id: v.variant_id, stock_quantity: Number(v.stock_quantity ?? 0) });
       }
