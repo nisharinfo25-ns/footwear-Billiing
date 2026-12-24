@@ -64,6 +64,7 @@ function buildSeriesFromItems(
 
     seriesMap.set(key, {
       key,
+      series_id: (s as any).id ?? null,
       product_id: s.product_id,
       article_number: s.article_number,
       name: s.product_name,

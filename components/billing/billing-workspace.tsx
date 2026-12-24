@@ -49,6 +49,7 @@ type TransporterOption = {
 
 export type SeriesSearchRow = {
   key: string;
+  series_id?: string | null;
   product_id: string;
   article_number: string;
   name: string;
@@ -73,6 +74,7 @@ type SizeQty = {
 
 type Line = {
   key: string;
+  catalogueId: string;
   seriesKey: string;
   productId: string | null;
   variantId: string | null;
@@ -238,7 +240,8 @@ export function BillingWorkspace({
       const totalQty = sizeQuantities.reduce((s, sq) => s + (Number(sq.qty) || 0), 0);
       return {
         key: l.key,
-        seriesKey: `${l.productId}-${l.colour}-${l.size}`,
+        catalogueId: `${l.productId ?? ""}::${(l.colour || "").trim().toLowerCase()}::${(l.size || "STD").trim().toLowerCase()}`,
+        seriesKey: `${l.productId}-${(l.colour || "").trim().toLowerCase()}-${(l.size || "STD").trim().toLowerCase()}`,
         productId: l.productId,
         variantId: l.variantId,
         name: l.name,
@@ -449,14 +452,22 @@ export function BillingWorkspace({
     const defaultTotal = sizeQuantities.reduce((s, sq) => s + Number(sq.qty), 0);
     const parsedPrice = Number(row.selling_price ?? 0);
     const incomingRate = parsedPrice > 0 ? parsedPrice : 0;
+    const catId =
+      row.series_id ||
+      `${row.product_id}::${(row.colour || "").trim().toLowerCase()}::${(row.size_series || "").trim().toLowerCase()}`;
 
     setLines((prev) => {
-      const existingIdx = prev.findIndex(
-        (l) =>
-          l.seriesKey === row.key &&
-          Number(l.rate || 0) === incomingRate &&
-          Number(l.discount || 0) === 0,
-      );
+      const existingIdx = prev.findIndex((l) => {
+        const sameCatalogue =
+          l.catalogueId === catId ||
+          l.seriesKey === row.key ||
+          (l.article.trim().toLowerCase() === row.article_number.trim().toLowerCase() &&
+            l.colour.trim().toLowerCase() === (row.colour || "").trim().toLowerCase() &&
+            l.sizeSeries.trim().toLowerCase() === (row.size_series || "").trim().toLowerCase());
+        if (!sameCatalogue) return false;
+        if (incomingRate === 0) return true;
+        return Number(l.rate || 0) === incomingRate && Number(l.discount || 0) === 0;
+      });
       if (existingIdx >= 0) {
         const target = prev[existingIdx];
         pendingFocusKeyRef.current = target.key;
@@ -476,6 +487,7 @@ export function BillingWorkspace({
       pendingFocusKeyRef.current = key;
       const newLine: Line = {
         key,
+        catalogueId: catId,
         seriesKey: row.key,
         productId: row.product_id,
         variantId: sizeQuantities[0]?.variantId ?? null,
