@@ -54,6 +54,7 @@ export type SeriesSearchRow = {
   name: string;
   colour: string;
   size_series: string;
+  hsn_code?: string;
   selling_price: string;
   mrp: string;
   sizes: Array<{
@@ -78,6 +79,7 @@ type Line = {
   name: string;
   article: string;
   colour: string;
+  hsn: string;
   sizeSeries: string;
   sizeQuantities: SizeQty[];
   mrp: string;
@@ -119,6 +121,7 @@ export type BillingInitialDraft = {
     variantId: string | null;
     name: string;
     article: string;
+    hsn?: string;
     size: string;
     colour: string;
     mrp: string;
@@ -240,6 +243,7 @@ export function BillingWorkspace({
         variantId: l.variantId,
         name: l.name,
         article: l.article,
+        hsn: l.hsn ?? "",
         colour: l.colour,
         sizeSeries: l.size || "STD",
         sizeQuantities,
@@ -444,24 +448,50 @@ export function BillingWorkspace({
     }));
     const defaultTotal = sizeQuantities.reduce((s, sq) => s + Number(sq.qty), 0);
     const parsedPrice = Number(row.selling_price ?? 0);
-    const key = `${row.key}-${Date.now()}`;
-    const newLine: Line = {
-      key,
-      seriesKey: row.key,
-      productId: row.product_id,
-      variantId: sizeQuantities[0]?.variantId ?? null,
-      name: row.name,
-      article: row.article_number,
-      colour: row.colour,
-      sizeSeries: row.size_series,
-      sizeQuantities,
-      mrp: String(row.mrp ?? 0),
-      qty: String(defaultTotal),
-      rate: parsedPrice > 0 ? String(parsedPrice) : "",
-      discount: "0",
-    };
-    pendingFocusKeyRef.current = key;
-    setLines((prev) => [...prev, newLine]);
+    const incomingRate = parsedPrice > 0 ? parsedPrice : 0;
+
+    setLines((prev) => {
+      const existingIdx = prev.findIndex(
+        (l) =>
+          l.seriesKey === row.key &&
+          Number(l.rate || 0) === incomingRate &&
+          Number(l.discount || 0) === 0,
+      );
+      if (existingIdx >= 0) {
+        const target = prev[existingIdx];
+        pendingFocusKeyRef.current = target.key;
+        return prev.map((l, idx) => {
+          if (idx !== existingIdx) return l;
+          const nextSizes = l.sizeQuantities.map((sq) => {
+            const addMatch = sizeQuantities.find((nsq) => nsq.size.toLowerCase() === sq.size.toLowerCase());
+            const added = addMatch ? Math.max(0, Number(addMatch.qty) || 0) : 0;
+            return { ...sq, qty: String((Number(sq.qty) || 0) + added) };
+          });
+          const total = nextSizes.reduce((s, sq) => s + Math.max(0, Number(sq.qty) || 0), 0);
+          return { ...l, sizeQuantities: nextSizes, qty: String(total) };
+        });
+      }
+
+      const key = `${row.key}-${Date.now()}`;
+      pendingFocusKeyRef.current = key;
+      const newLine: Line = {
+        key,
+        seriesKey: row.key,
+        productId: row.product_id,
+        variantId: sizeQuantities[0]?.variantId ?? null,
+        name: row.name,
+        article: row.article_number,
+        hsn: row.hsn_code || "",
+        colour: row.colour,
+        sizeSeries: row.size_series,
+        sizeQuantities,
+        mrp: String(row.mrp ?? 0),
+        qty: String(defaultTotal),
+        rate: parsedPrice > 0 ? String(parsedPrice) : "",
+        discount: "0",
+      };
+      return [...prev, newLine];
+    });
     setProductQuery("");
     setSeriesResults([]);
     setSearchOpen(false);
@@ -643,7 +673,7 @@ export function BillingWorkspace({
           productId: line.productId,
           variantId: line.variantId,
           description: line.name,
-          hsnCode: "",
+          hsnCode: line.hsn || "",
           articleNumber: line.article,
           size: line.sizeSeries,
           colour: line.colour,
@@ -1078,6 +1108,7 @@ export function BillingWorkspace({
                             </div>
                             <div className="text-[10.5px] text-ink-500">
                               {line.colour || "Default"} · Series <strong>{line.sizeSeries}</strong>
+                              {line.hsn ? ` · HSN ${line.hsn}` : ""}
                               {Number(line.mrp) > 0 ? ` · MRP ₹${plainINR(line.mrp)}` : ""}
                             </div>
                           </td>

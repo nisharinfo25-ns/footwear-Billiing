@@ -60,6 +60,7 @@ function buildSeriesFromItems(
     const seriesMrp = Number(s.mrp ?? 0);
     const varWithMrp = matchingVars.find((v) => Number(v.mrp ?? 0) > 0);
     const effectiveMrp = seriesMrp > 0 ? seriesMrp : Number(varWithMrp?.mrp ?? 0);
+    const effectiveHsn = matchingVars.find((v) => v.hsn_code)?.hsn_code || "6402";
 
     seriesMap.set(key, {
       key,
@@ -68,6 +69,7 @@ function buildSeriesFromItems(
       name: s.product_name,
       colour: s.colour || "",
       size_series: s.size_series,
+      hsn_code: effectiveHsn,
       selling_price: String(effectivePrice),
       mrp: String(effectiveMrp),
       sizes: sizeList.map((sz) => {
@@ -96,6 +98,7 @@ function buildSeriesFromItems(
         name: v.name,
         colour: v.colour || "",
         size_series: existingRange || v.size || "STD",
+        hsn_code: v.hsn_code || "6402",
         selling_price: String(Number(v.wholesale_rate ?? 0)),
         mrp: String(Number(v.mrp ?? 0)),
         sizes: [],

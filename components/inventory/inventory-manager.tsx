@@ -26,6 +26,7 @@ export type InventoryVariant = {
   product_id: string;
   series_id?: string | null;
   size_series?: string | null;
+  hsn_code?: string | null;
   name: string;
   article_number: string;
   brand?: string | null;
@@ -66,6 +67,7 @@ type GroupedArticle = {
   name: string;
   brand: string;
   category: string;
+  hsnCode: string;
   sizeRange: string;
   colours: string[];
   totalPairs: number;
@@ -148,6 +150,7 @@ export function InventoryManager({
         name: first.name,
         brand: first.brand ?? "",
         category: first.category ?? "",
+        hsnCode: first.hsn_code ?? "",
         sizeRange,
         colours: Array.from(colourMap.keys()),
         totalPairs,

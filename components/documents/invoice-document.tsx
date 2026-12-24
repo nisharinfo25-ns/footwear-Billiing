@@ -104,7 +104,7 @@ export function InvoiceDocument({
   const isSimpleBill = ((invoice as any).bill_type === "sales_bill" && Number(invoice.gst_total ?? 0) === 0) || isQuotation;
 
   const colWidths = isSimpleBill
-    ? ["5%", "14%", "26%", "12%", "11%", "8%", "8%", "6%", "10%"]
+    ? ["4.5%", "12%", "22%", "10%", "10.5%", "9%", "8%", "8%", "6%", "10%"]
     : isInter
       ? ["3.5%", "14%", "18%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "9.5%", "13.5%"]
       : ["3.5%", "14%", "17.5%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "4.5%", "7%", "4.5%", "7.5%"];
@@ -224,6 +224,7 @@ export function InvoiceDocument({
                 <th>PRODUCT NAME</th>
                 <th>COLOUR</th>
                 <th>SIZE SERIES</th>
+                <th className="ctr">HSN CODE</th>
                 <th className="num">QTY</th>
                 <th className="num">RATE</th>
                 <th className="num">DIS%</th>
@@ -273,6 +274,7 @@ export function InvoiceDocument({
                         <td>{item.description}</td>
                         <td>{item.colour || "-"}</td>
                         <td>{item.size || "-"}</td>
+                        <td className="ctr">{item.hsn_code || "-"}</td>
                         <td className="num">{qty(item.quantity)}</td>
                         <td className="num">{rate(item.rate)}</td>
                         <td className="num">{Number(item.discount_percent) > 0 ? `${Number(item.discount_percent).toFixed(1)}%` : "-"}</td>
@@ -323,7 +325,7 @@ export function InvoiceDocument({
           <tfoot>
             {isSimpleBill ? (
               <tr>
-                <td className="ctr" colSpan={5}>Total</td>
+                <td className="ctr" colSpan={6}>Total</td>
                 <td className="num">{qty(items.reduce((sum, item) => sum.plus(d(item.quantity)), d(0)).toFixed(2))}</td>
                 <td />
                 <td className="num">{money(invoice.discount_total)}</td>

@@ -125,11 +125,16 @@ try {
     { size_series: "8*10", qty: 60 },
   ]);
 
-  // Fetch Catalogue B variant IDs and complete a bill with qty 1 for sizes 8, 9, 10 (total 3 pairs)
+  // Fetch Catalogue A & B variant IDs and verify repeated selection (1221 7*10 added 3x -> 12 pairs, 1221 8*10 -> 3 pairs = 15 total pairs)
+  const catAVars = await db.query(
+    `select id, product_id, size from public.product_variants where company_id=$1 and size_series='7*10' order by size::int`,
+    [COMPANY_ID],
+  );
   const catBVars = await db.query(
     `select id, product_id, size from public.product_variants where company_id=$1 and size_series='8*10' order by size::int`,
     [COMPANY_ID],
   );
+  assert.equal(catAVars.rows.length, 4);
   assert.equal(catBVars.rows.length, 3);
 
   await db.query(`select public.rpc_save_invoice($1::jsonb)`, [
@@ -139,16 +144,32 @@ try {
       billType: "sales_bill",
       invoiceDate: "2026-06-03",
       paymentType: "cash",
-      subtotal: 840,
-      grandTotal: 840,
-      amountReceived: 840,
+      subtotal: 3840,
+      grandTotal: 3840,
+      amountReceived: 3840,
       balanceDue: 0,
       customer: { name: "Ravi Traders" },
       items: [
         {
+          productId: catAVars.rows[0].product_id,
+          variantId: catAVars.rows[0].id,
+          description: "Walkaro Slipper",
+          hsnCode: "6402",
+          articleNumber: "1221",
+          size: "7*10",
+          colour: "Black",
+          quantity: 12,
+          unitFactor: 1,
+          baseQuantity: 12,
+          rate: 250,
+          lineTotal: 3000,
+          sizeAllocations: catAVars.rows.map((r) => ({ variantId: r.id, size: r.size, quantity: 3 })),
+        },
+        {
           productId: catBVars.rows[0].product_id,
           variantId: catBVars.rows[0].id,
           description: "Walkaro Slipper",
+          hsnCode: "6402",
           articleNumber: "1221",
           size: "8*10",
           colour: "Black",
@@ -163,21 +184,24 @@ try {
     }),
   ]);
 
-  // Verify Catalogue A = 40 (unchanged!), Catalogue B = 57, Total Inventory = 97!
+  // Verify Catalogue A = 28 (40 - 12), Catalogue B = 57 (60 - 3), Total Inventory = 85, and HSN = 6402 preserved!
   const afterVars = await db.query(
     `select size_series, sum(stock_quantity)::numeric::float8 as qty
        from public.product_variants where company_id=$1 group by size_series order by size_series`,
     [COMPANY_ID],
   );
   assert.deepEqual(afterVars.rows, [
-    { size_series: "7*10", qty: 40 },
+    { size_series: "7*10", qty: 28 },
     { size_series: "8*10", qty: 57 },
   ]);
 
-  const dashRes = await db.query(`select public.rpc_dashboard_summary('2026-06-03', '2026-05-20', 6) as d`);
-  assert.equal(Number(dashRes.rows[0].d.totalStockPairs), 97);
+  const hsnCheck = await db.query(`select distinct hsn_code from public.invoice_items where company_id=$1`, [COMPANY_ID]);
+  assert.equal(hsnCheck.rows[0].hsn_code, "6402");
 
-  console.log("PASS V9: Independent Catalogue Inventory A(40) + B(60)=100 -> Bill B(3) -> A(40) + B(57)=97!");
+  const dashRes = await db.query(`select public.rpc_dashboard_summary('2026-06-03', '2026-05-20', 6) as d`);
+  assert.equal(Number(dashRes.rows[0].d.totalStockPairs), 85);
+
+  console.log("PASS V9: Independent Catalogue Inventory A(40) + B(60)=100 -> Bill [A:12 + B:3 = 15 pairs, HSN 6402] -> A(28) + B(57)=85!");
 } finally {
   await db.close();
 }
