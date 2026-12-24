@@ -125,6 +125,7 @@ export type BillingInitialDraft = {
     qty: string;
     rate: string;
     discount: string;
+    sizeAllocations?: Array<{ variantId?: string | null; size: string; quantity: number }>;
   }>;
 };
 
@@ -202,28 +203,52 @@ export function BillingWorkspace({
   const [transportIdx, setTransportIdx] = useState(0);
 
   const [lines, setLines] = useState<Line[]>(() =>
-    (draft?.lines ?? []).map((l) => ({
-      key: l.key,
-      seriesKey: `${l.productId}-${l.colour}-${l.size}`,
-      productId: l.productId,
-      variantId: l.variantId,
-      name: l.name,
-      article: l.article,
-      colour: l.colour,
-      sizeSeries: l.size || "STD",
-      sizeQuantities: [
-        {
-          size: l.size || "STD",
-          variantId: l.variantId,
-          qty: l.qty,
+    (draft?.lines ?? []).map((l) => {
+      let sizeQuantities: SizeQty[] = [];
+      if (Array.isArray(l.sizeAllocations) && l.sizeAllocations.length > 0) {
+        sizeQuantities = l.sizeAllocations.map((sa) => ({
+          size: String(sa.size),
+          variantId: sa.variantId ?? null,
+          qty: String(sa.quantity ?? 0),
           stock: 999,
-        },
-      ],
-      mrp: l.mrp,
-      qty: l.qty,
-      rate: l.rate,
-      discount: l.discount,
-    })),
+        }));
+      } else {
+        const parsed = parseFootwearSizeRange(l.size || "").sizes;
+        if (parsed.length > 1) {
+          sizeQuantities = parsed.map((sz, idx) => ({
+            size: sz,
+            variantId: idx === 0 ? l.variantId : null,
+            qty: idx === 0 ? l.qty : "0",
+            stock: 999,
+          }));
+        } else {
+          sizeQuantities = [
+            {
+              size: l.size || "STD",
+              variantId: l.variantId,
+              qty: l.qty,
+              stock: 999,
+            },
+          ];
+        }
+      }
+      const totalQty = sizeQuantities.reduce((s, sq) => s + (Number(sq.qty) || 0), 0);
+      return {
+        key: l.key,
+        seriesKey: `${l.productId}-${l.colour}-${l.size}`,
+        productId: l.productId,
+        variantId: l.variantId,
+        name: l.name,
+        article: l.article,
+        colour: l.colour,
+        sizeSeries: l.size || "STD",
+        sizeQuantities,
+        mrp: l.mrp,
+        qty: String(totalQty > 0 ? totalQty : l.qty),
+        rate: l.rate,
+        discount: l.discount,
+      };
+    }),
   );
 
   const [paymentType, setPaymentType] = useState(draft?.paymentType ?? "cash");
@@ -584,9 +609,9 @@ export function BillingWorkspace({
           discountPercent: Number(line.discount) || 0,
           gstRate: 0,
           sizeAllocations: line.sizeQuantities
-            .filter((sq) => Number(sq.qty) > 0 && sq.variantId)
+            .filter((sq) => Number(sq.qty) > 0)
             .map((sq) => ({
-              variantId: sq.variantId,
+              variantId: sq.variantId || null,
               size: sq.size,
               quantity: Number(sq.qty),
             })),
@@ -1008,19 +1033,35 @@ export function BillingWorkspace({
                             </div>
                           </td>
                           <td className="border-b border-ink-100 px-2 py-2">
-                            <div className="flex flex-wrap gap-1.5">
-                              {line.sizeQuantities.map((sq, sIdx) => (
-                                <div key={`${line.key}-${sq.size}`} className="flex flex-col items-center rounded border border-ink-200 bg-ink-50 px-1.5 py-1">
-                                  <span className="text-[10px] font-semibold text-ink-600 select-none">
-                                    Sz {sq.size}
+                            <div className="inline-flex flex-col rounded border border-ink-200 bg-ink-50/70 p-1.5">
+                              <div className="flex items-center gap-1 border-b border-ink-200 pb-1">
+                                <span className="w-8 shrink-0 text-[10px] font-bold uppercase text-ink-500 select-none">
+                                  Size:
+                                </span>
+                                {line.sizeQuantities.map((sq) => (
+                                  <span
+                                    key={`${line.key}-lbl-${sq.size}`}
+                                    className="w-12 shrink-0 text-center text-[11px] font-bold text-ink-800 select-none"
+                                  >
+                                    {sq.size}
                                   </span>
+                                ))}
+                              </div>
+                              <div className="mt-1 flex items-center gap-1">
+                                <span className="w-8 shrink-0 text-[10px] font-bold uppercase text-ink-500 select-none">
+                                  Qty:
+                                </span>
+                                {line.sizeQuantities.map((sq, sIdx) => (
                                   <input
+                                    key={`${line.key}-qty-${sq.size}`}
                                     ref={(el) => {
                                       sizeQtyRefs.current.set(`${line.key}:${sIdx}`, el);
                                     }}
+                                    aria-label={`Size ${sq.size} quantity`}
+                                    data-size={sq.size}
                                     type="number"
                                     min="0"
-                                    className="input mt-0.5 h-7 w-12 bg-white px-1 text-center text-[11px]"
+                                    className="input h-7 w-12 shrink-0 bg-white px-1 text-center text-[11.5px] font-semibold"
                                     value={sq.qty}
                                     onChange={(e) => updateSizeQty(line.key, sIdx, e.target.value)}
                                     onKeyDown={(e) => {
@@ -1035,8 +1076,11 @@ export function BillingWorkspace({
                                       }
                                     }}
                                   />
-                                </div>
-                              ))}
+                                ))}
+                              </div>
+                              <div className="mt-1 text-[10.5px] font-semibold text-ink-600">
+                                Total Quantity: <span className="text-ink-950">{line.qty}</span>
+                              </div>
                             </div>
                           </td>
                           <td className="border-b border-ink-100 px-1 py-2 text-right font-bold text-ink-900">

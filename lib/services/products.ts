@@ -214,6 +214,70 @@ export async function saveProduct(session: Session, input: ProductInput) {
         .eq("id", productId);
     }
 
+    // Register / update product_size_series so billing search immediately sees the full series
+    try {
+      const byColour = new Map<string, string[]>();
+      for (const v of incoming) {
+        const c = (v.colour || input.colour || "").trim();
+        const sz = (v.size || "").trim();
+        if (!sz) continue;
+        const list = byColour.get(c) ?? [];
+        if (!list.includes(sz)) list.push(sz);
+        byColour.set(c, list);
+      }
+      for (const [colourVal, sizesArr] of byColour.entries()) {
+        const sortedSizes = [...sizesArr].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        let seriesLabel = (input.sizeRange || "").trim();
+        if (!seriesLabel) {
+          const nums = sortedSizes.map(Number).filter(Number.isFinite);
+          if (nums.length > 1 && nums[nums.length - 1] - nums[0] === nums.length - 1) {
+            seriesLabel = `${nums[0]}*${nums[nums.length - 1]}`;
+          } else {
+            seriesLabel = sortedSizes.join(",");
+          }
+        }
+        const { data: existingSeries } = await supabase
+          .from("product_size_series")
+          .select("id")
+          .eq("company_id", session.companyId)
+          .eq("product_id", productId!)
+          .ilike("colour", colourVal)
+          .ilike("size_series", seriesLabel)
+          .limit(1)
+          .maybeSingle();
+        if (existingSeries?.id) {
+          await supabase
+            .from("product_size_series")
+            .update({
+              article_number: input.articleNumber.trim(),
+              product_name: input.name.trim(),
+              sizes: sortedSizes,
+              purchase_rate: Number(d(input.purchaseRate ?? 0).toFixed(2)),
+              selling_price: Number(d(input.wholesaleRate).toFixed(2)),
+              mrp: Number(d(input.mrp).toFixed(2)),
+              active: input.active ?? true,
+            })
+            .eq("id", existingSeries.id);
+        } else {
+          await supabase.from("product_size_series").insert({
+            company_id: session.companyId,
+            product_id: productId!,
+            article_number: input.articleNumber.trim(),
+            product_name: input.name.trim(),
+            colour: colourVal,
+            size_series: seriesLabel,
+            sizes: sortedSizes,
+            purchase_rate: Number(d(input.purchaseRate ?? 0).toFixed(2)),
+            selling_price: Number(d(input.wholesaleRate).toFixed(2)),
+            mrp: Number(d(input.mrp).toFixed(2)),
+            active: input.active ?? true,
+          });
+        }
+      }
+    } catch {
+      /* Ignore if product_size_series is not yet migrated */
+    }
+
     await supabase.from("audit_logs").insert({
       company_id: session.companyId,
       actor_id: session.user.id,

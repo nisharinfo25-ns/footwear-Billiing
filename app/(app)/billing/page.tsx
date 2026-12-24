@@ -164,7 +164,7 @@ export default async function BillingPage({
           transporterId: text(transport.transporter_id),
           transporterName: text(transport.transporter_name),
         },
-        lines: (invoice.items ?? []).map((item, index) => ({
+        lines: (invoice.items ?? []).map((item: any, index: number) => ({
           key: `${item.id ?? index}-draft`,
           productId: item.product_id,
           variantId: item.variant_id,
@@ -180,6 +180,7 @@ export default async function BillingPage({
           discount: String(item.discount_percent ?? 0),
           gst: String(item.gst_rate ?? 0),
           stock: null,
+          sizeAllocations: Array.isArray(item.size_allocations) ? item.size_allocations : [],
         })),
       };
     }
