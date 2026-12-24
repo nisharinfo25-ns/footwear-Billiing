@@ -44,9 +44,14 @@ function buildSeriesFromItems(
   for (const s of registeredSeries) {
     const colourNorm = (s.colour || "").trim().toLowerCase();
     const key = `${s.product_id}-${colourNorm}-${(s.size_series || "").trim().toLowerCase()}`;
-    const matchingVars = items.filter(
-      (v) => v.product_id === s.product_id && (v.colour || "").trim().toLowerCase() === colourNorm,
-    );
+    const matchingVars = items.filter((v: any) => {
+      if (v.product_id !== s.product_id || (v.colour || "").trim().toLowerCase() !== colourNorm) return false;
+      const vSeries = (v.size_series || "").trim().toLowerCase();
+      const sSeries = (s.size_series || "").trim().toLowerCase();
+      if (v.series_id && (s as any).id) return v.series_id === (s as any).id;
+      if (vSeries) return vSeries === sSeries;
+      return true;
+    });
     const sizeList = expandSizes(s.size_series, s.sizes, matchingVars);
 
     const seriesPrice = Number(s.selling_price ?? 0);
@@ -160,6 +165,8 @@ export async function GET(request: NextRequest) {
         byVariant.set(v.id, {
           variant_id: v.id,
           product_id: p.id,
+          series_id: v.series_id ?? null,
+          size_series: v.size_series ?? "",
           name: p.name,
           article_number: p.article_number,
           brand: p.brand,
@@ -173,7 +180,7 @@ export async function GET(request: NextRequest) {
           gst_rate: String(v.gst_rate ?? p.gst_rate ?? 0),
           unit: p.unit ?? "pairs",
           stock_quantity: String(v.stock_quantity ?? 0),
-        });
+        } as any);
       };
 
       let series: any[] = [];
@@ -185,7 +192,7 @@ export async function GET(request: NextRequest) {
             .from("products")
             .select(
               `id, name, article_number, brand, category, size_range, hsn_code, mrp, wholesale_rate, gst_rate, unit, active,
-               product_variants(id, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity, active)`,
+               product_variants(id, series_id, size_series, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity, active)`,
             )
             .eq("company_id", companyId)
             .eq("active", true)
@@ -211,7 +218,7 @@ export async function GET(request: NextRequest) {
             .from("products")
             .select(
               `id, name, article_number, brand, category, size_range, hsn_code, mrp, wholesale_rate, gst_rate, unit, active,
-               product_variants(id, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity, active)`,
+               product_variants(id, series_id, size_series, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity, active)`,
             )
             .eq("company_id", companyId)
             .eq("active", true)
@@ -222,7 +229,7 @@ export async function GET(request: NextRequest) {
           supabase
             .from("product_variants")
             .select(
-              `id, product_id, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity, active,
+              `id, product_id, series_id, size_series, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity, active,
                product:products!inner(id, name, article_number, brand, category, size_range, hsn_code, mrp, wholesale_rate, gst_rate, unit, active)`,
             )
             .eq("company_id", companyId)
@@ -258,7 +265,7 @@ export async function GET(request: NextRequest) {
           const { data: allVars } = await supabase
             .from("product_variants")
             .select(
-              `id, product_id, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity, active,
+              `id, product_id, series_id, size_series, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity, active,
                product:products!inner(id, name, article_number, brand, category, size_range, hsn_code, mrp, wholesale_rate, gst_rate, unit, active)`,
             )
             .eq("company_id", companyId)

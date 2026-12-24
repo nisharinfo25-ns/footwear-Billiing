@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import crypto from "node:crypto";
+import { PGlite } from "@electric-sql/pglite";
+
+const dir = process.cwd();
+const dataDir = path.join(os.tmpdir(), `fw-v9-cat-${crypto.randomUUID()}`);
+const db = await PGlite.create({ dataDir });
+const ADMIN_ID = "11111111-1111-4111-8111-111111111111";
+const COMPANY_ID = "22222222-2222-4222-8222-222222222222";
+
+try {
+  await db.exec(`
+    create schema if not exists auth;
+    create table if not exists auth.users (id uuid primary key default gen_random_uuid(), email text);
+    insert into auth.users (id, email) values ('${ADMIN_ID}', 'test-admin@footwear.local');
+    create or replace function auth.uid() returns uuid language sql stable as $$ select '${ADMIN_ID}'::uuid $$;
+    do $$ begin
+      if not exists (select 1 from pg_roles where rolname='anon') then create role anon nologin; end if;
+      if not exists (select 1 from pg_roles where rolname='authenticated') then create role authenticated nologin; end if;
+      if not exists (select 1 from pg_roles where rolname='service_role') then create role service_role nologin; end if;
+    end $$;
+  `);
+
+  const files = fs.readdirSync(path.join(dir, "supabase", "migrations")).filter((f) => f.endsWith(".sql")).sort();
+  for (const file of files) {
+    await db.exec(fs.readFileSync(path.join(dir, "supabase", "migrations", file), "utf8"));
+  }
+  const fullSchemaLines = fs.readFileSync(path.join(dir, "supabase-schema.sql"), "utf8").split("\n");
+  const rpcStartIdx = fullSchemaLines.findIndex((l) => l.includes("create or replace function public.rpc_save_invoice"));
+  if (rpcStartIdx >= 0) {
+    await db.exec(fullSchemaLines.slice(rpcStartIdx).join("\n").replace(/-- =+\s*\n-- 13\. Storage[\s\S]*$/i, ""));
+  }
+  for (const f of [
+    "supabase-schema-v2.sql",
+    "supabase-schema-v3.sql",
+    "supabase-schema-v4.sql",
+    "supabase-schema-v5.sql",
+    "supabase-schema-v6.sql",
+    "supabase-schema-v7.sql",
+    "supabase-schema-v8-perf.sql",
+    "supabase-schema-v9-series-inventory.sql",
+  ]) {
+    await db.exec(fs.readFileSync(path.join(dir, f), "utf8"));
+  }
+
+  await db.exec(`
+    insert into public.companies (id, name, is_demo, active) values ('${COMPANY_ID}', 'Test Footwear Co', false, true);
+    insert into public.company_settings (company_id, state_code, invoice_prefix, financial_year) values ('${COMPANY_ID}', '33', 'SB', '2026-27');
+    insert into public.profiles (id, company_id, email, full_name, role, active) values ('${ADMIN_ID}', '${COMPANY_ID}', 'test-admin@footwear.local', 'Admin', 'admin', true);
+  `);
+
+  // Create Catalogue A: Article 1221, Black, Series 7*10 (10 pairs each = 40 pairs) @ Pur 200, Sell 250
+  await db.query(`select public.rpc_save_purchase($1::jsonb)`, [
+    JSON.stringify({
+      idempotencyKey: "v9-cat-a",
+      status: "recorded",
+      supplierName: "Metro Footwear",
+      purchaseDate: "2026-06-01",
+      supplyType: "none",
+      paymentMode: "cash",
+      totalPairs: 40,
+      subtotal: 8000,
+      grandTotal: 8000,
+      paidAmount: 3000,
+      items: ["7", "8", "9", "10"].map((sz) => ({
+        articleNumber: "1221",
+        productName: "Walkaro Slipper",
+        colour: "Black",
+        size: sz,
+        sizeSeries: "7*10",
+        seriesSizes: ["7", "8", "9", "10"],
+        quantity: 10,
+        purchaseRate: 200,
+        salesRate: 250,
+        mrp: 399,
+        gstRate: 0,
+        taxableAmount: 2000,
+        lineTotal: 2000,
+      })),
+    }),
+  ]);
+
+  // Create Catalogue B: Article 1221, Black, Series 8*10 (20 pairs each = 60 pairs) @ Pur 220, Sell 280
+  await db.query(`select public.rpc_save_purchase($1::jsonb)`, [
+    JSON.stringify({
+      idempotencyKey: "v9-cat-b",
+      status: "recorded",
+      supplierName: "Metro Footwear",
+      purchaseDate: "2026-06-02",
+      supplyType: "none",
+      paymentMode: "credit",
+      totalPairs: 60,
+      subtotal: 13200,
+      grandTotal: 13200,
+      paidAmount: 0,
+      items: ["8", "9", "10"].map((sz) => ({
+        articleNumber: "1221",
+        productName: "Walkaro Slipper",
+        colour: "Black",
+        size: sz,
+        sizeSeries: "8*10",
+        seriesSizes: ["8", "9", "10"],
+        quantity: 20,
+        purchaseRate: 220,
+        salesRate: 280,
+        mrp: 449,
+        gstRate: 0,
+        taxableAmount: 4400,
+        lineTotal: 4400,
+      })),
+    }),
+  ]);
+
+  // Verify independent stock before billing: Catalogue A = 40, Catalogue B = 60, Total = 100
+  const beforeVars = await db.query(
+    `select size_series, sum(stock_quantity)::numeric::float8 as qty
+       from public.product_variants where company_id=$1 group by size_series order by size_series`,
+    [COMPANY_ID],
+  );
+  assert.deepEqual(beforeVars.rows, [
+    { size_series: "7*10", qty: 40 },
+    { size_series: "8*10", qty: 60 },
+  ]);
+
+  // Fetch Catalogue B variant IDs and complete a bill with qty 1 for sizes 8, 9, 10 (total 3 pairs)
+  const catBVars = await db.query(
+    `select id, product_id, size from public.product_variants where company_id=$1 and size_series='8*10' order by size::int`,
+    [COMPANY_ID],
+  );
+  assert.equal(catBVars.rows.length, 3);
+
+  await db.query(`select public.rpc_save_invoice($1::jsonb)`, [
+    JSON.stringify({
+      idempotencyKey: "v9-bill-b",
+      status: "issued",
+      billType: "sales_bill",
+      invoiceDate: "2026-06-03",
+      paymentType: "cash",
+      subtotal: 840,
+      grandTotal: 840,
+      amountReceived: 840,
+      balanceDue: 0,
+      customer: { name: "Ravi Traders" },
+      items: [
+        {
+          productId: catBVars.rows[0].product_id,
+          variantId: catBVars.rows[0].id,
+          description: "Walkaro Slipper",
+          articleNumber: "1221",
+          size: "8*10",
+          colour: "Black",
+          quantity: 3,
+          unitFactor: 1,
+          baseQuantity: 3,
+          rate: 280,
+          lineTotal: 840,
+          sizeAllocations: catBVars.rows.map((r) => ({ variantId: r.id, size: r.size, quantity: 1 })),
+        },
+      ],
+    }),
+  ]);
+
+  // Verify Catalogue A = 40 (unchanged!), Catalogue B = 57, Total Inventory = 97!
+  const afterVars = await db.query(
+    `select size_series, sum(stock_quantity)::numeric::float8 as qty
+       from public.product_variants where company_id=$1 group by size_series order by size_series`,
+    [COMPANY_ID],
+  );
+  assert.deepEqual(afterVars.rows, [
+    { size_series: "7*10", qty: 40 },
+    { size_series: "8*10", qty: 57 },
+  ]);
+
+  const dashRes = await db.query(`select public.rpc_dashboard_summary('2026-06-03', '2026-05-20', 6) as d`);
+  assert.equal(Number(dashRes.rows[0].d.totalStockPairs), 97);
+
+  console.log("PASS V9: Independent Catalogue Inventory A(40) + B(60)=100 -> Bill B(3) -> A(40) + B(57)=97!");
+} finally {
+  await db.close();
+}

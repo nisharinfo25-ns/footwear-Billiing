@@ -29,7 +29,7 @@ export default async function PurchasesPage() {
     supabase
       .from("product_variants")
       .select(
-        `id, product_id, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity, active,
+        `id, product_id, size_series, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity, active,
          product:products!inner(id, name, article_number, brand, category, hsn_code, mrp, wholesale_rate, gst_rate, unit, active)`,
       )
       .eq("company_id", session.companyId)
@@ -48,6 +48,7 @@ export default async function PurchasesPage() {
   const variants: ProductSearchRow[] = (varRows ?? []).map((v: any) => ({
     variant_id: v.id,
     product_id: v.product_id,
+    size_series: v.size_series ?? "",
     name: v.product.name,
     article_number: v.product.article_number,
     brand: v.product.brand,

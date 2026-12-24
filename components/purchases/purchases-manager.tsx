@@ -176,16 +176,18 @@ export function PurchasesManager({
   });
   const [quickSup, setQuickSup] = useState({ name: "", gstin: "", phone: "", stateCode: "33", address: "" });
 
-  // Group variants by article + colour for quick selection
+  // Group variants by article + colour + size_series for independent catalogue selection
   const articleGroups = useMemo(() => {
-    const map = new Map<string, { productId: string; articleNumber: string; name: string; colour: string; hsn: string; mrp: string; salesRate: string; gst: string; variants: ProductSearchRow[] }>();
-    for (const v of variants) {
-      const key = `${v.article_number}|${v.colour || ""}`;
+    const map = new Map<string, { productId: string; articleNumber: string; name: string; colour: string; sizeSeries: string; hsn: string; mrp: string; salesRate: string; gst: string; variants: ProductSearchRow[] }>();
+    for (const v of variants as Array<ProductSearchRow & { size_series?: string }>) {
+      const seriesLbl = (v.size_series || "").trim();
+      const key = `${v.article_number}|${v.colour || ""}|${seriesLbl}`;
       const existing = map.get(key) ?? {
         productId: v.product_id,
         articleNumber: v.article_number,
         name: v.name,
         colour: v.colour || "",
+        sizeSeries: seriesLbl,
         hsn: v.hsn_code,
         mrp: String(Number(v.mrp ?? 0)),
         salesRate: String(Number(v.wholesale_rate ?? 0)),
@@ -229,7 +231,7 @@ export function PurchasesManager({
     const sizes = g.variants
       .map((v) => ({ size: v.size || "-", variantId: v.variant_id, qty: "" }))
       .sort((a, b) => a.size.localeCompare(b.size, undefined, { numeric: true }));
-    setSelectedSizeRange(sizes.map((s) => s.size).join(","));
+    setSelectedSizeRange(g.sizeSeries || sizes.map((s) => s.size).join(","));
     setSizeQuantities(sizes);
     setProdQuery("");
   }
@@ -241,12 +243,14 @@ export function PurchasesManager({
       return;
     }
     if (!sizes.length) return;
+    const seriesNorm = raw.trim().toLowerCase();
     setSizeQuantities(
       sizes.map((s) => {
-        const match = variants.find(
+        const match = (variants as Array<ProductSearchRow & { size_series?: string }>).find(
           (v) =>
             v.article_number.toLowerCase() === selectedArticle.toLowerCase() &&
             (v.colour || "").toLowerCase() === selectedColour.toLowerCase() &&
+            (v.size_series || "").trim().toLowerCase() === seriesNorm &&
             (v.size || "").toLowerCase() === s.toLowerCase(),
         );
         return { size: s, variantId: match?.variant_id ?? null, qty: "" };

@@ -30,7 +30,7 @@ export default async function InventoryPage() {
       supabase
         .from("product_variants")
         .select(
-          "id, product_id, size, colour, sku, purchase_rate, wholesale_rate, stock_quantity, low_stock_level, active, updated_at, product:products!inner(name, article_number, brand, category, size_range, purchase_rate, unit, wholesale_rate)",
+          "id, product_id, series_id, size_series, size, colour, sku, purchase_rate, wholesale_rate, stock_quantity, low_stock_level, active, updated_at, product:products!inner(name, article_number, brand, category, size_range, purchase_rate, unit, wholesale_rate)",
         )
         .eq("company_id", companyId)
         .limit(800),
@@ -62,6 +62,8 @@ export default async function InventoryPage() {
       .map((v: any) => ({
         id: v.id,
         product_id: v.product_id,
+        series_id: v.series_id ?? null,
+        size_series: v.size_series ?? "",
         name: v.product.name,
         article_number: v.product.article_number,
         brand: v.product.brand,

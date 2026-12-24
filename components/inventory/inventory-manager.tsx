@@ -24,6 +24,8 @@ import { ManualStockEntryWorkspace, type StockEntryRecord } from "@/components/i
 export type InventoryVariant = {
   id: string;
   product_id: string;
+  series_id?: string | null;
+  size_series?: string | null;
   name: string;
   article_number: string;
   brand?: string | null;
@@ -107,13 +109,15 @@ export function InventoryManager({
   const grouped = useMemo<GroupedArticle[]>(() => {
     const map = new Map<string, InventoryVariant[]>();
     for (const v of variants) {
-      const list = map.get(v.product_id) ?? [];
+      const seriesKey = (v.size_series || v.size_range || "").trim().toLowerCase();
+      const catKey = `${v.product_id}::${(v.colour || "").trim().toLowerCase()}::${seriesKey}`;
+      const list = map.get(catKey) ?? [];
       list.push(v);
-      map.set(v.product_id, list);
+      map.set(catKey, list);
     }
 
     const result: GroupedArticle[] = [];
-    for (const [productId, list] of map.entries()) {
+    for (const [catKey, list] of map.entries()) {
       const first = list[0];
       const totalPairs = list.reduce((s, v) => s + num(v.stock_quantity), 0);
       const threshold = num(first.low_stock_level ?? defaultThreshold);
@@ -132,14 +136,14 @@ export function InventoryManager({
       const sizes = Array.from(new Set(list.map((v) => v.size).filter(Boolean))).sort((a, b) =>
         a.localeCompare(b, undefined, { numeric: true }),
       );
-      const sizeRange = first.size_range || (sizes.length > 1 ? `${sizes[0]}*${sizes[sizes.length - 1]}` : sizes[0] || "-");
+      const sizeRange = first.size_series || first.size_range || (sizes.length > 1 ? `${sizes[0]}*${sizes[sizes.length - 1]}` : sizes[0] || "-");
       const lastUpdated = list.reduce<string | null>((latest, v) => {
         if (!v.updated_at) return latest;
         return !latest || v.updated_at > latest ? v.updated_at : latest;
       }, null);
 
       result.push({
-        productId,
+        productId: catKey,
         articleNumber: first.article_number,
         name: first.name,
         brand: first.brand ?? "",
@@ -155,7 +159,7 @@ export function InventoryManager({
         byColour,
       });
     }
-    return result.sort((a, b) => a.articleNumber.localeCompare(b.articleNumber));
+    return result.sort((a, b) => a.articleNumber.localeCompare(b.articleNumber) || a.sizeRange.localeCompare(b.sizeRange));
   }, [variants, defaultThreshold]);
 
   const filtered = useMemo(() => {
