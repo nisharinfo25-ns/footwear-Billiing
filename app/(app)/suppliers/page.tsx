@@ -13,17 +13,17 @@ export default async function SuppliersPage() {
   const [{ data: supRows }, { data: ledgerRows }] = await Promise.all([
     supabase
       .from("suppliers")
-      .select("*")
+      .select("id, name, gstin, phone, email, address, state, state_code, pin_code, opening_balance, active")
       .eq("company_id", session.companyId)
       .order("name", { ascending: true })
-      .limit(500),
+      .limit(300),
     supabase
       .from("supplier_ledger_entries")
       .select("id, supplier_id, entry_date, entry_type, reference_no, description, payable_increase, payable_reduction, created_at")
       .eq("company_id", session.companyId)
       .order("entry_date", { ascending: true })
       .order("created_at", { ascending: true })
-      .limit(5000),
+      .limit(1000),
   ]);
 
   const aggMap = new Map<

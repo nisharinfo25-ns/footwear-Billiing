@@ -13,7 +13,6 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import * as XLSX from "xlsx";
 import { Modal } from "@/components/ui/modal";
 import { Badge, EmptyState, Spinner } from "@/components/ui";
 import { toast } from "@/components/ui/toast";
@@ -403,7 +402,8 @@ export function ManualStockEntryWorkspace({
     }
   }
 
-  function exportEntriesExcel() {
+  async function exportEntriesExcel() {
+    const XLSX = await import("xlsx");
     const rows = entries.flatMap((e) =>
       (e.items ?? []).length > 0
         ? (e.items ?? []).map((it) => ({

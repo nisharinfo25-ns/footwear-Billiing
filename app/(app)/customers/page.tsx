@@ -24,23 +24,26 @@ export default async function CustomersPage() {
         )
         .eq("company_id", session.companyId)
         .order("name", { ascending: true })
-        .limit(2000),
+        .limit(500),
       supabase
         .from("invoices")
         .select("id, customer_id, invoice_number, invoice_date, grand_total, balance_due")
         .eq("company_id", session.companyId)
         .eq("status", "issued")
-        .order("invoice_date", { ascending: true }),
+        .order("invoice_date", { ascending: true })
+        .limit(1000),
       supabase
         .from("payments")
         .select("id, customer_id, paid_at, amount, method, reference, notes")
         .eq("company_id", session.companyId)
-        .order("paid_at", { ascending: true }),
+        .order("paid_at", { ascending: true })
+        .limit(1000),
       supabase
         .from("sales_returns")
         .select("id, customer_id, return_date, return_number, grand_total, reason")
         .eq("company_id", session.companyId)
-        .order("return_date", { ascending: true }),
+        .order("return_date", { ascending: true })
+        .limit(500),
     ]);
 
     const statsMap = new Map<string, { outstanding: number; count: number }>();

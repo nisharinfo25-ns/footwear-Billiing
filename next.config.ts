@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   experimental: {
     serverActions: { bodySizeLimit: "6mb" },
+    optimizePackageImports: ["lucide-react"],
   },
 };
 

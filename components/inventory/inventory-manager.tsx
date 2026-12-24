@@ -13,7 +13,6 @@ import {
   Search,
   SlidersHorizontal,
 } from "lucide-react";
-import * as XLSX from "xlsx";
 import { Modal } from "@/components/ui/modal";
 import { Badge, EmptyState, Spinner } from "@/components/ui";
 import { toast } from "@/components/ui/toast";
@@ -205,7 +204,8 @@ export function InventoryManager({
     });
   }
 
-  function exportExcel() {
+  async function exportExcel() {
+    const XLSX = await import("xlsx");
     const rows = variants.map((v) => ({
       Article: v.article_number,
       Product: v.name,

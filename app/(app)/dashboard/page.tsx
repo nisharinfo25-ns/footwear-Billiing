@@ -33,45 +33,12 @@ export default async function DashboardPage() {
 
   const supabase = await createSupabaseServerClient();
 
-  // Fetch complete dataset via pagination to avoid 1000-row limits
-  async function fetchAll<T>(table: string, selectCols: string, filterFn?: (q: any) => any): Promise<T[]> {
-    const out: T[] = [];
-    for (let offset = 0; offset < 50000; offset += 1000) {
-      let req = supabase.from(table).select(selectCols).eq("company_id", companyId).range(offset, offset + 999);
-      if (filterFn) req = filterFn(req);
-      const { data } = await req;
-      const batch = (data ?? []) as T[];
-      out.push(...batch);
-      if (batch.length < 1000) break;
-    }
-    return out;
-  }
-
-  const [
-    issuedInvoices,
-    todayPayments,
-    recordedPurchases,
-    allVariants,
-    recentSalesRes,
-    recentPurchasesRes,
-    topItemsRes,
-  ] = await Promise.all([
-    fetchAll<{ id: string; invoice_date: string; grand_total: number; balance_due: number; customer_name: string; customer_id: string | null }>(
-      "invoices",
-      "id, invoice_date, grand_total, balance_due, customer_name, customer_id",
-      (q) => q.eq("status", "issued"),
-    ),
-    fetchAll<{ amount: number }>("payments", "amount", (q) => q.eq("paid_at", today)),
-    fetchAll<{ id: string; purchase_date: string; grand_total: number; balance_due: number }>(
-      "purchases",
-      "id, purchase_date, grand_total, balance_due",
-      (q) => q.eq("status", "recorded"),
-    ),
-    fetchAll<{ id: string; size: string; colour: string; stock_quantity: number; wholesale_rate: number | null; low_stock_level: number | null; product: { name: string; article_number: string; wholesale_rate: number; low_stock_level: number | null; active: boolean } }>(
-      "product_variants",
-      "id, size, colour, stock_quantity, wholesale_rate, low_stock_level, product:products!inner(name, article_number, wholesale_rate, low_stock_level, active)",
-      (q) => q.eq("active", true).eq("products.active", true),
-    ),
+  const [rpcRes, recentSalesRes, recentPurchasesRes] = await Promise.all([
+    supabase.rpc("rpc_dashboard_summary", {
+      p_today: today,
+      p_chart_start: chartStart,
+      p_threshold: threshold,
+    }),
     supabase
       .from("invoices")
       .select("id, invoice_number, invoice_date, customer_name, grand_total, status, payment_status")
@@ -86,80 +53,148 @@ export default async function DashboardPage() {
       .eq("status", "recorded")
       .order("created_at", { ascending: false })
       .limit(6),
-    supabase
-      .from("invoice_items")
-      .select("article_number, description, quantity, line_total, invoice:invoices!inner(status)")
-      .eq("company_id", companyId)
-      .eq("invoices.status", "issued")
-      .limit(2000),
   ]);
 
   let todaySales = 0;
   let todayInvoicesCount = 0;
   let totalCustomerOutstanding = 0;
-  const chartMap = new Map<string, number>();
-  const pendingCustomerMap = new Map<string, { name: string; due: number }>();
-
-  for (const inv of issuedInvoices) {
-    const gt = Number(inv.grand_total ?? 0);
-    const due = Number(inv.balance_due ?? 0);
-    if (inv.invoice_date === today) {
-      todaySales += gt;
-      todayInvoicesCount += 1;
-    }
-    if (inv.invoice_date >= chartStart) {
-      chartMap.set(inv.invoice_date, (chartMap.get(inv.invoice_date) ?? 0) + gt);
-    }
-    if (due > 0) {
-      totalCustomerOutstanding += due;
-      const key = inv.customer_id ?? inv.customer_name;
-      const cur = pendingCustomerMap.get(key) ?? { name: inv.customer_name, due: 0 };
-      cur.due += due;
-      pendingCustomerMap.set(key, cur);
-    }
-  }
-
-  const todayCollection = todayPayments.reduce((s, p) => s + Number(p.amount ?? 0), 0);
-
+  let todayCollection = 0;
   let todayPurchase = 0;
   let totalSupplierPayable = 0;
-  for (const p of recordedPurchases) {
-    if (p.purchase_date === today) todayPurchase += Number(p.grand_total ?? 0);
-    if (Number(p.balance_due ?? 0) > 0) totalSupplierPayable += Number(p.balance_due ?? 0);
-  }
-
   let totalStockPairs = 0;
   let stockValue = 0;
-  const lowStockList: Array<{ id: string; article: string; name: string; size: string; colour: string; qty: number }> = [];
-  for (const v of allVariants) {
-    const qty = Number(v.stock_quantity ?? 0);
-    const rate = Number(v.wholesale_rate ?? v.product.wholesale_rate ?? 0);
-    const th = Number(v.low_stock_level ?? v.product.low_stock_level ?? threshold);
-    totalStockPairs += qty;
-    stockValue += qty * rate;
-    if (qty <= th) {
-      lowStockList.push({
-        id: v.id,
-        article: v.product.article_number,
-        name: v.product.name,
-        size: v.size,
-        colour: v.colour,
-        qty,
-      });
-    }
-  }
-  lowStockList.sort((a, b) => a.qty - b.qty);
+  let lowStockCount = 0;
+  let pendingCustomersCount = 0;
+  const chartMap = new Map<string, number>();
+  let lowStockList: Array<{ id: string; article: string; name: string; size: string; colour: string; qty: number }> = [];
+  let topProducts: Array<{ article: string; name: string; qty: number; value: number }> = [];
+  let pendingCustomers: Array<{ name: string; due: number }> = [];
 
-  const topProdMap = new Map<string, { article: string; name: string; qty: number; value: number }>();
-  for (const it of topItemsRes.data ?? []) {
-    const key = it.article_number || it.description;
-    const cur = topProdMap.get(key) ?? { article: it.article_number || "-", name: it.description, qty: 0, value: 0 };
-    cur.qty += Number(it.quantity ?? 0);
-    cur.value += Number(it.line_total ?? 0);
-    topProdMap.set(key, cur);
+  if (!rpcRes.error && rpcRes.data) {
+    const s = rpcRes.data as any;
+    todaySales = Number(s.todaySales ?? 0);
+    todayInvoicesCount = Number(s.todayInvoicesCount ?? 0);
+    totalCustomerOutstanding = Number(s.totalCustomerOutstanding ?? 0);
+    todayCollection = Number(s.todayCollection ?? 0);
+    todayPurchase = Number(s.todayPurchase ?? 0);
+    totalSupplierPayable = Number(s.totalSupplierPayable ?? 0);
+    totalStockPairs = Number(s.totalStockPairs ?? 0);
+    stockValue = Number(s.stockValue ?? 0);
+    lowStockCount = Number(s.lowStockCount ?? 0);
+    for (const c of s.chart ?? []) {
+      chartMap.set(String(c.dt), Number(c.total ?? 0));
+    }
+    pendingCustomers = (s.pendingCustomers ?? []).map((c: any) => ({
+      name: String(c.name ?? "Customer"),
+      due: Number(c.due ?? 0),
+    }));
+    pendingCustomersCount = pendingCustomers.length;
+    lowStockList = (s.lowStock ?? []).map((v: any) => ({
+      id: String(v.id),
+      article: String(v.article ?? "-"),
+      name: String(v.name ?? ""),
+      size: String(v.size ?? ""),
+      colour: String(v.colour ?? ""),
+      qty: Number(v.qty ?? 0),
+    }));
+    topProducts = (s.topProducts ?? []).map((p: any) => ({
+      article: String(p.label ?? "-"),
+      name: String(p.name ?? ""),
+      qty: Number(p.qty ?? 0),
+      value: Number(p.total ?? 0),
+    }));
+  } else {
+    // Bounded fallback when rpc_dashboard_summary is not yet deployed
+    const [invRes, payRes, purRes, varRes, topItemsRes] = await Promise.all([
+      supabase
+        .from("invoices")
+        .select("id, invoice_date, grand_total, balance_due, customer_name, customer_id")
+        .eq("company_id", companyId)
+        .eq("status", "issued")
+        .order("invoice_date", { ascending: false })
+        .limit(1000),
+      supabase.from("payments").select("amount").eq("company_id", companyId).eq("paid_at", today).limit(500),
+      supabase
+        .from("purchases")
+        .select("id, purchase_date, grand_total, balance_due")
+        .eq("company_id", companyId)
+        .eq("status", "recorded")
+        .order("purchase_date", { ascending: false })
+        .limit(1000),
+      supabase
+        .from("product_variants")
+        .select("id, size, colour, stock_quantity, wholesale_rate, low_stock_level, product:products!inner(name, article_number, wholesale_rate, low_stock_level, active)")
+        .eq("company_id", companyId)
+        .eq("active", true)
+        .eq("products.active", true)
+        .limit(1500),
+      supabase
+        .from("invoice_items")
+        .select("article_number, description, quantity, line_total, invoice:invoices!inner(status)")
+        .eq("company_id", companyId)
+        .eq("invoices.status", "issued")
+        .limit(500),
+    ]);
+
+    const pendingCustomerMap = new Map<string, { name: string; due: number }>();
+    for (const inv of invRes.data ?? []) {
+      const gt = Number(inv.grand_total ?? 0);
+      const due = Number(inv.balance_due ?? 0);
+      if (inv.invoice_date === today) {
+        todaySales += gt;
+        todayInvoicesCount += 1;
+      }
+      if (inv.invoice_date >= chartStart) {
+        chartMap.set(inv.invoice_date, (chartMap.get(inv.invoice_date) ?? 0) + gt);
+      }
+      if (due > 0) {
+        totalCustomerOutstanding += due;
+        const key = inv.customer_id ?? inv.customer_name;
+        const cur = pendingCustomerMap.get(key) ?? { name: inv.customer_name, due: 0 };
+        cur.due += due;
+        pendingCustomerMap.set(key, cur);
+      }
+    }
+    pendingCustomersCount = pendingCustomerMap.size;
+    pendingCustomers = Array.from(pendingCustomerMap.values()).sort((a, b) => b.due - a.due).slice(0, 6);
+
+    todayCollection = (payRes.data ?? []).reduce((s, p) => s + Number(p.amount ?? 0), 0);
+
+    for (const p of purRes.data ?? []) {
+      if (p.purchase_date === today) todayPurchase += Number(p.grand_total ?? 0);
+      if (Number(p.balance_due ?? 0) > 0) totalSupplierPayable += Number(p.balance_due ?? 0);
+    }
+
+    for (const v of (varRes.data ?? []) as any[]) {
+      const qty = Number(v.stock_quantity ?? 0);
+      const rate = Number(v.wholesale_rate ?? v.product.wholesale_rate ?? 0);
+      const th = Number(v.low_stock_level ?? v.product.low_stock_level ?? threshold);
+      totalStockPairs += qty;
+      stockValue += qty * rate;
+      if (qty <= th) {
+        lowStockList.push({
+          id: v.id,
+          article: v.product.article_number,
+          name: v.product.name,
+          size: v.size,
+          colour: v.colour,
+          qty,
+        });
+      }
+    }
+    lowStockList.sort((a, b) => a.qty - b.qty);
+    lowStockCount = lowStockList.length;
+
+    const topProdMap = new Map<string, { article: string; name: string; qty: number; value: number }>();
+    for (const it of topItemsRes.data ?? []) {
+      const key = it.article_number || it.description;
+      const cur = topProdMap.get(key) ?? { article: it.article_number || "-", name: it.description, qty: 0, value: 0 };
+      cur.qty += Number(it.quantity ?? 0);
+      cur.value += Number(it.line_total ?? 0);
+      topProdMap.set(key, cur);
+    }
+    topProducts = Array.from(topProdMap.values()).sort((a, b) => b.qty - a.qty).slice(0, 5);
   }
-  const topProducts = Array.from(topProdMap.values()).sort((a, b) => b.qty - a.qty).slice(0, 5);
-  const pendingCustomers = Array.from(pendingCustomerMap.values()).sort((a, b) => b.due - a.due).slice(0, 6);
 
   const days = Array.from({ length: 14 }, (_, idx) => {
     const iso = addDaysISO(chartStart, idx);
@@ -209,11 +244,11 @@ export default async function DashboardPage() {
         <StatCard label="Today's Sales" value={inr(todaySales, 0)} hint={`${todayInvoicesCount} bill(s) today`} icon={<BadgeIndianRupee className="h-4 w-4" />} accent="blue" />
         <StatCard label="Today's Collection" value={inr(todayCollection, 0)} hint="Payments received today" icon={<Wallet className="h-4 w-4" />} accent="green" />
         <StatCard label="Today's Purchase" value={inr(todayPurchase, 0)} hint="Recorded purchases today" icon={<ShoppingBag className="h-4 w-4" />} accent="neutral" />
-        <StatCard label="Customer Outstanding" value={inr(totalCustomerOutstanding, 0)} hint={`${pendingCustomerMap.size} pending customer(s)`} icon={<CircleDollarSign className="h-4 w-4" />} accent={totalCustomerOutstanding > 0 ? "red" : "green"} />
+        <StatCard label="Customer Outstanding" value={inr(totalCustomerOutstanding, 0)} hint={`${pendingCustomersCount} pending customer(s)`} icon={<CircleDollarSign className="h-4 w-4" />} accent={totalCustomerOutstanding > 0 ? "red" : "green"} />
         <StatCard label="Supplier Payable" value={inr(totalSupplierPayable, 0)} hint="Pending supplier balance" icon={<ReceiptIndianRupee className="h-4 w-4" />} accent={totalSupplierPayable > 0 ? "red" : "green"} />
         <StatCard label="Available Stock (Pairs)" value={totalStockPairs.toLocaleString("en-IN")} hint="Across active variants" icon={<Boxes className="h-4 w-4" />} accent="blue" />
         <StatCard label="Stock Value" value={inr(stockValue, 0)} hint="At selling rate valuation" icon={<Package className="h-4 w-4" />} accent="neutral" />
-        <StatCard label="Low Stock Products" value={lowStockList.length} hint={`At or below ${threshold} pairs`} icon={<AlertTriangle className="h-4 w-4" />} accent={lowStockList.length > 0 ? "red" : "green"} />
+        <StatCard label="Low Stock Products" value={lowStockCount} hint={`At or below ${threshold} pairs`} icon={<AlertTriangle className="h-4 w-4" />} accent={lowStockCount > 0 ? "red" : "green"} />
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">

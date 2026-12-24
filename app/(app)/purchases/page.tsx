@@ -14,18 +14,18 @@ export default async function PurchasesPage() {
   const [{ data: purRows }, { data: supRows }, { data: varRows }] = await Promise.all([
     supabase
       .from("purchases")
-      .select("*")
+      .select("id, purchase_number, purchase_date, supplier_id, supplier_name, supplier_gstin, supplier_invoice_no, supplier_invoice_date, supply_type, total_pairs, subtotal, discount_total, taxable_total, gst_total, tax_total, grand_total, paid_amount, balance_due, payment_mode, payment_status, status, remarks, created_at")
       .eq("company_id", session.companyId)
       .order("purchase_date", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(300),
+      .limit(60),
     supabase
       .from("suppliers")
       .select("id, name, gstin, state_code")
       .eq("company_id", session.companyId)
       .eq("active", true)
       .order("name", { ascending: true })
-      .limit(500),
+      .limit(200),
     supabase
       .from("product_variants")
       .select(
@@ -35,7 +35,7 @@ export default async function PurchasesPage() {
       .eq("company_id", session.companyId)
       .eq("active", true)
       .eq("products.active", true)
-      .limit(2000),
+      .limit(500),
   ]);
 
   const variants: ProductSearchRow[] = (varRows ?? []).map((v: any) => ({

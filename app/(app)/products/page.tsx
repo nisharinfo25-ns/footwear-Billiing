@@ -28,12 +28,12 @@ export default async function ProductsPage() {
         .eq("company_id", companyId)
         .order("name", { ascending: true })
         .order("article_number", { ascending: true })
-        .limit(2000),
+        .limit(500),
       supabase
         .from("product_variants")
         .select("id, product_id, size, colour, sku, mrp, wholesale_rate, gst_rate, stock_quantity, opening_stock, low_stock_level, active")
         .eq("company_id", companyId)
-        .limit(5000),
+        .limit(1500),
       supabase
         .from("hsn_tax_rates")
         .select("id, hsn_code, chapter, description, gst_rate, effective_from, effective_to, value_from, value_to, notes, active")

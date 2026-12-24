@@ -33,7 +33,7 @@ export default async function InventoryPage() {
           "id, product_id, size, colour, sku, purchase_rate, wholesale_rate, stock_quantity, low_stock_level, active, updated_at, product:products!inner(name, article_number, brand, category, size_range, purchase_rate, unit, wholesale_rate)",
         )
         .eq("company_id", companyId)
-        .limit(5000),
+        .limit(800),
       supabase
         .from("stock_movements")
         .select(
@@ -41,16 +41,16 @@ export default async function InventoryPage() {
         )
         .eq("company_id", companyId)
         .order("created_at", { ascending: false })
-        .limit(300),
+        .limit(100),
       (async () => {
         try {
           return await supabase
             .from("stock_entries")
-            .select("*, items:stock_entry_items(id, article_number, product_name, colour, size, quantity, purchase_rate, sales_rate, mrp)")
+            .select("id, entry_number, entry_date, reason, remarks, status, total_quantity, created_at, items:stock_entry_items(id, article_number, product_name, colour, size, quantity, purchase_rate, sales_rate, mrp)")
             .eq("company_id", companyId)
             .order("entry_date", { ascending: false })
             .order("created_at", { ascending: false })
-            .limit(150);
+            .limit(50);
         } catch {
           return { data: [] };
         }

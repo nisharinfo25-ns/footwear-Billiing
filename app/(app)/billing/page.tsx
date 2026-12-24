@@ -58,14 +58,14 @@ export default async function BillingPage({
         .eq("company_id", companyId)
         .eq("active", true)
         .order("name", { ascending: true })
-        .limit(500),
+        .limit(300),
       supabase
         .from("transporters")
         .select("id, name, transporter_id, gstin, phone, vehicles(vehicle_number, active)")
         .eq("company_id", companyId)
         .eq("active", true)
         .order("name", { ascending: true })
-        .limit(200),
+        .limit(150),
       getNextInvoicePreview(companyId, session.settings),
       supabase
         .from("invoices")
@@ -73,21 +73,21 @@ export default async function BillingPage({
         .eq("company_id", companyId)
         .neq("status", "draft")
         .order("created_at", { ascending: false })
-        .limit(80),
+        .limit(50),
       supabase
         .from("invoices")
         .select("id, invoice_number, invoice_date, customer_id, customer_name, customer_phone, customer_gstin, supply_type, payment_type, payment_status, status, subtotal, tax_total, grand_total, amount_received, balance_due, notes")
         .eq("company_id", companyId)
         .eq("status", "draft")
         .order("created_at", { ascending: false })
-        .limit(80),
+        .limit(50),
       supabase
         .from("invoices")
         .select("customer_id, balance_due")
         .eq("company_id", companyId)
         .eq("status", "issued")
         .gt("balance_due", 0)
-        .limit(5000),
+        .limit(1000),
     ]);
     const dueMap = new Map<string, number>();
     for (const r of dueRes.data ?? []) {
