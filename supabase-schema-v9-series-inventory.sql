@@ -539,3 +539,76 @@ begin
   return jsonb_build_object('id', v_entry_id, 'entryNumber', v_entry_no, 'totalPairs', v_total_qty, 'duplicate', false);
 end;
 $$;
+
+-- 6. Ensure supplier_payments method constraint & rpc_record_supplier_payment are safe
+do $$
+begin
+  alter table public.supplier_payments drop constraint if exists supplier_payments_method_check;
+  alter table public.supplier_payments add constraint supplier_payments_method_check
+    check (method in ('cash','upi','bank','bank_transfer','card','cheque','adjustment'));
+exception when others then null;
+end $$;
+
+create or replace function public.rpc_record_supplier_payment(p_payload jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_profile record;
+  v_supplier_id uuid := (p_payload->>'supplierId')::uuid;
+  v_purchase_id uuid := nullif(trim(p_payload->>'purchaseId'), '')::uuid;
+  v_amount numeric(14,2) := coalesce((p_payload->>'amount')::numeric, 0);
+  v_raw_method text := lower(trim(coalesce(nullif(p_payload->>'method', ''), 'cash')));
+  v_method text;
+  v_paid_at date := coalesce(nullif(p_payload->>'paidAt', '')::date, current_date);
+  v_idem text := nullif(trim(p_payload->>'idempotencyKey'), '');
+  v_purchase record;
+  v_purchase_no text := null;
+  v_payment_id uuid;
+  v_paid numeric(14,2);
+  v_bal numeric(14,2);
+  v_pstatus text;
+begin
+  if v_user_id is null then raise exception 'Authentication required'; end if;
+  if v_amount <= 0 then raise exception 'Payment amount must be greater than zero'; end if;
+  select id, company_id, full_name, active into v_profile from public.profiles where id = v_user_id limit 1;
+  if not found or not v_profile.active then raise exception 'Active profile not found'; end if;
+
+  v_method := case
+    when v_raw_method in ('bank transfer', 'bank_transfer', 'neft', 'rtgs', 'imps') then 'bank'
+    when v_raw_method in ('cash', 'upi', 'bank', 'card', 'cheque', 'adjustment') then v_raw_method
+    else 'cash'
+  end;
+
+  if v_idem is not null then
+    select id into v_payment_id from public.supplier_payments where company_id = v_profile.company_id and idempotency_key = v_idem limit 1;
+    if found then return jsonb_build_object('id', v_payment_id, 'duplicate', true); end if;
+  end if;
+
+  if v_purchase_id is not null then
+    select id, purchase_number, grand_total, paid_amount, balance_due, status into v_purchase
+    from public.purchases where id = v_purchase_id and company_id = v_profile.company_id limit 1 for update;
+    if not found then raise exception 'Purchase not found'; end if;
+    if v_purchase.status <> 'recorded' then raise exception 'Payments only apply to recorded purchases'; end if;
+    if v_amount > (v_purchase.balance_due + 0.01) then
+      raise exception 'Outstanding balance on this purchase is %', v_purchase.balance_due;
+    end if;
+    v_purchase_no := v_purchase.purchase_number;
+  end if;
+
+  insert into public.supplier_payments (company_id, supplier_id, purchase_id, amount, method, reference, paid_at, source, notes, idempotency_key, created_by)
+  values (v_profile.company_id, v_supplier_id, v_purchase_id, v_amount, v_method, nullif(p_payload->>'reference', ''), v_paid_at, 'manual', nullif(p_payload->>'notes', ''), v_idem, v_profile.id)
+  returning id into v_payment_id;
+
+  if v_purchase_id is not null then
+    v_paid := round(v_purchase.paid_amount + v_amount, 2);
+    v_bal := round(greatest(v_purchase.grand_total - v_paid, 0), 2);
+    v_pstatus := case when v_bal <= 0.005 then 'paid' when v_paid > 0 then 'partial' else 'unpaid' end;
+    update public.purchases set paid_amount = v_paid, balance_due = v_bal, payment_status = v_pstatus, updated_at = now() where id = v_purchase_id;
+  end if;
+
+  insert into public.supplier_ledger_entries (company_id, supplier_id, entry_date, entry_type, reference_id, reference_no, description, payable_increase, payable_reduction, created_by)
+  values (v_profile.company_id, v_supplier_id, v_paid_at, 'payment', v_payment_id, coalesce(nullif(p_payload->>'reference', ''), v_purchase_no, 'PAY'),
+    coalesce(nullif(p_payload->>'notes', ''), 'Supplier payment (' || v_method || ')'), 0, v_amount, v_profile.id);
+
+  return jsonb_build_object('id', v_payment_id, 'duplicate', false);
+end $$;

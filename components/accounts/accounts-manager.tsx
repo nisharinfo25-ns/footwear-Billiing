@@ -133,7 +133,7 @@ export function AccountsManager({
   };
 }) {
   const router = useRouter();
-  const [tab, setTab] = useState<"outstanding" | "receipts" | "expenses" | "closing" | "cashbook">("outstanding");
+  const [tab, setTab] = useState<"outstanding" | "receipts" | "expenses">("outstanding");
   const [closingDate, setClosingDate] = useState(toISODateInput());
   const [actualCash, setActualCash] = useState("");
   const [closingRemarks, setClosingRemarks] = useState("");
@@ -395,12 +395,6 @@ export function AccountsManager({
         <button className={`btn-sm rounded-md ${tab === "expenses" ? "btn-dark" : "btn-ghost"}`} onClick={() => setTab("expenses")}>
           <CreditCard className="h-3.5 w-3.5" /> Expenses <span className="ml-1 text-[10.5px] opacity-70">{expenses.length}</span>
         </button>
-        <button className={`btn-sm rounded-md ${tab === "closing" ? "btn-dark" : "btn-ghost"}`} onClick={() => setTab("closing")}>
-          <IndianRupee className="h-3.5 w-3.5" /> Daily Closing
-        </button>
-        <button className={`btn-sm rounded-md ${tab === "cashbook" ? "btn-dark" : "btn-ghost"}`} onClick={() => setTab("cashbook")}>
-          <Wallet className="h-3.5 w-3.5" /> Cash Book
-        </button>
       </div>
 
       {tab === "outstanding" ? (
@@ -466,7 +460,7 @@ export function AccountsManager({
         </section>
       ) : null}
 
-      {tab === "closing" ? (() => {
+      {false ? (() => {
         const dayPayments = payments.filter((p) => String(p.paid_at).slice(0, 10) === closingDate);
         const dayExpenses = expenses.filter((e) => String(e.expense_date).slice(0, 10) === closingDate);
         const daySupPays = supplierPayments.filter((s) => String(s.paid_at).slice(0, 10) === closingDate);
@@ -672,7 +666,7 @@ export function AccountsManager({
         );
       })() : null}
 
-      {tab === "cashbook" ? (() => {
+      {false ? (() => {
         const entries = [
           ...payments.map((p) => ({
             id: `pay-${p.id}`,
@@ -807,7 +801,7 @@ export function AccountsManager({
         </section>
       ) : null}
 
-      {tab === "closing" ? (() => {
+      {false ? (() => {
         const dayPayments = payments.filter((p) => String(p.paid_at).slice(0, 10) === closingDate);
         const dayExpenses = expenses.filter((e) => String(e.expense_date).slice(0, 10) === closingDate);
         const daySupPays = supplierPayments.filter((s) => String(s.paid_at).slice(0, 10) === closingDate);
@@ -1013,7 +1007,7 @@ export function AccountsManager({
         );
       })() : null}
 
-      {tab === "cashbook" ? (() => {
+      {false ? (() => {
         const entries = [
           ...payments.map((p) => ({
             id: `pay-${p.id}`,
@@ -1149,7 +1143,7 @@ export function AccountsManager({
         </section>
       ) : null}
 
-      {tab === "closing" ? (() => {
+      {false ? (() => {
         const dayPayments = payments.filter((p) => String(p.paid_at).slice(0, 10) === closingDate);
         const dayExpenses = expenses.filter((e) => String(e.expense_date).slice(0, 10) === closingDate);
         const daySupPays = supplierPayments.filter((s) => String(s.paid_at).slice(0, 10) === closingDate);
@@ -1355,7 +1349,7 @@ export function AccountsManager({
         );
       })() : null}
 
-      {tab === "cashbook" ? (() => {
+      {false ? (() => {
         const entries = [
           ...payments.map((p) => ({
             id: `pay-${p.id}`,

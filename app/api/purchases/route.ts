@@ -27,7 +27,10 @@ export async function GET(request: NextRequest) {
       .order("created_at", { ascending: false })
       .limit(200);
     if (error) throw new Error(error.message);
-    return NextResponse.json({ items: data ?? [] });
+    return NextResponse.json(
+      { items: data ?? [] },
+      { headers: { "Cache-Control": "no-store, max-age=0" } },
+    );
   } catch (err) {
     return handleApiError(err);
   }

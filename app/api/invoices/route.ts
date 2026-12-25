@@ -88,7 +88,10 @@ export async function GET(request: NextRequest) {
       }
       const { data, error } = await req;
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-      return NextResponse.json({ rows: data ?? [] });
+      return NextResponse.json(
+        { rows: data ?? [] },
+        { headers: { "Cache-Control": "no-store, max-age=0" } },
+      );
     } catch (err) {
       return handleApiError(err);
     }

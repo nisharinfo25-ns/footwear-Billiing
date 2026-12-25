@@ -258,7 +258,25 @@ try {
   assert.equal(zeroSeriesRows.rows.length, 5, "All 5 catalogues for Article 0000 must be registered");
   assert.equal(zeroSeriesRows.rows[0].article_number, "0000", "Leading zeros must be preserved");
 
-  console.log("PASS V9: Independent Catalogue Inventory A(40) + B(60)=100 -> Bill [A:12 + B:3 = 15 pairs, HSN 6402] -> A(28) + B(57)=85 & Article 0000 (5 catalogues) OK!");
+  // Mandatory Section 43: Supplier Payment without purchaseId (no v_purchase error) & all payment methods
+  const supRow = await db.query(`select id from public.suppliers where company_id=$1 limit 1`, [COMPANY_ID]);
+  const supId = supRow.rows[0].id;
+  for (const method of ["cash", "upi", "bank_transfer", "cheque"]) {
+    await db.query(`select public.rpc_record_supplier_payment($1::jsonb)`, [
+      JSON.stringify({
+        supplierId: supId,
+        amount: 500,
+        method,
+        paidAt: "2026-06-05",
+        reference: `TEST-${method}`,
+        idempotencyKey: `v9-spay-${method}`,
+      }),
+    ]);
+  }
+  const spayCount = await db.query(`select count(*)::int as c from public.supplier_payments where company_id=$1 and supplier_id=$2 and source='manual'`, [COMPANY_ID, supId]);
+  assert.equal(spayCount.rows[0].c, 4, "All 4 supplier payment methods must succeed without v_purchase or check constraint error");
+
+  console.log("PASS V9: Independent Catalogue Inventory A(40) + B(60)=100 -> Bill [A:12 + B:3 = 15 pairs, HSN 6402] -> A(28) + B(57)=85, Article 0000 (5 catalogues), & Supplier Payment methods OK!");
 } finally {
   await db.close();
 }

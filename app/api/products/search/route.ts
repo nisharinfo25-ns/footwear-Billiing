@@ -303,10 +303,13 @@ export async function GET(request: NextRequest) {
 
       const seriesList = buildSeriesFromItems(items, series, productSizeRanges);
 
-      return NextResponse.json({
-        items: items.slice(0, q ? 120 : 300),
-        series: seriesList,
-      });
+      return NextResponse.json(
+        {
+          items: items.slice(0, q ? 120 : 300),
+          series: seriesList,
+        },
+        { headers: { "Cache-Control": "no-store, max-age=0" } },
+      );
     }
 
     const pattern = `%${escapeLike(q)}%`;
