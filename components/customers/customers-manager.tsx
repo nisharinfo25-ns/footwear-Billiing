@@ -250,6 +250,13 @@ export function CustomersManager({
           <button
             type="button"
             className="btn-outline btn-sm"
+            onClick={() => void downloadPdf("customers-list-table", `customers-${new Date().toISOString().slice(0, 10)}.pdf`)}
+          >
+            PDF
+          </button>
+          <button
+            type="button"
+            className="btn-outline btn-sm"
             onClick={async () => {
               const XLSX = await import("xlsx");
               const ws = XLSX.utils.json_to_sheet(
@@ -268,6 +275,9 @@ export function CustomersManager({
             }}
           >
             Excel
+          </button>
+          <button type="button" className="btn-outline btn-sm" onClick={() => window.print()}>
+            Print
           </button>
           <Link href="/billing" className="btn-outline btn-sm"><UserPlus className="h-3.5 w-3.5" /> Bill a customer</Link>
           <button className="btn-primary btn-sm" onClick={openNew}><Plus className="h-3.5 w-3.5" /> New Customer</button>
@@ -300,7 +310,7 @@ export function CustomersManager({
         {filtered.length === 0 ? (
           <EmptyState icon={<Users className="h-5 w-5" />} title="No customers found" description="Add a wholesale customer to start billing with GST details and credit tracking." action={<button className="btn-primary btn-sm" onClick={openNew}><Plus className="h-3.5 w-3.5" /> New Customer</button>} />
         ) : (
-          <div className="table-wrap">
+          <div id="customers-list-table" className="table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
@@ -449,7 +459,7 @@ export function CustomersManager({
           {activeLedger.length === 0 ? (
             <div className="py-8 text-center text-[13px] text-ink-400">No ledger transactions recorded yet for this customer.</div>
           ) : (
-            <div className="table-wrap">
+            <div id="customers-list-table" className="table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>

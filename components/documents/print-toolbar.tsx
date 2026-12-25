@@ -34,7 +34,6 @@ export function PrintToolbar({
     setDownloading(true);
     try {
       await downloadPdf(documentId, filename);
-      toast("PDF downloaded.");
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not generate PDF.", "error");
     } finally {

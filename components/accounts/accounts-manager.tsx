@@ -8,8 +8,10 @@ import {
   CalendarRange,
   CircleDollarSign,
   CreditCard,
+  FileDown,
   IndianRupee,
   Plus,
+  Printer,
   ReceiptText,
   Search,
   TrendingDown,
@@ -20,8 +22,9 @@ import { Modal } from "@/components/ui/modal";
 import { Badge, EmptyState, Spinner, StatCard } from "@/components/ui";
 import { toast } from "@/components/ui/toast";
 import { PAYMENT_STATUS_LABELS, PAYMENT_TYPE_LABELS } from "@/lib/constants";
-import { formatDate, toISODateInput } from "@/lib/dates";
+import { formatDate, toISODateInput, todayIST } from "@/lib/dates";
 import { d, inr, num } from "@/lib/money";
+import { downloadPdf } from "@/lib/pdf";
 
 export type PaymentRow = {
   id: string;
@@ -319,11 +322,62 @@ export function AccountsManager({
           <h1 className="page-title">Accounts</h1>
           <p className="page-subtitle">Receipts, expenses, customer outstanding and the net cash position.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button className="btn-outline" onClick={openExpense}>
+        <div className="no-print flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="btn-outline btn-sm"
+            onClick={() => void downloadPdf("accounts-export-section", `accounts-${tab}-${todayIST()}.pdf`)}
+          >
+            <FileDown className="h-3.5 w-3.5" /> PDF
+          </button>
+          <button
+            type="button"
+            className="btn-outline btn-sm"
+            onClick={async () => {
+              const XLSX = await import("xlsx");
+              const dataRows =
+                tab === "outstanding"
+                  ? filteredOutstanding.map((r) => ({
+                      BillNo: r.invoice_number ?? "-",
+                      Date: formatDate(r.invoice_date),
+                      Customer: r.customer_name,
+                      Total: Number(r.grand_total ?? 0),
+                      Received: Number(r.amount_received ?? 0),
+                      Balance: Number(r.balance_due ?? 0),
+                      Status: r.payment_status,
+                    }))
+                  : tab === "receipts"
+                    ? filteredPayments.map((r) => ({
+                        Date: formatDate(r.paid_at),
+                        Customer: r.customer_name ?? "-",
+                        BillNo: r.invoice_number ?? "-",
+                        Mode: r.method,
+                        Amount: Number(r.amount ?? 0),
+                        Reference: r.reference ?? "-",
+                      }))
+                    : filteredExpenses.map((r) => ({
+                        Date: formatDate(r.expense_date),
+                        Category: r.category,
+                        Description: r.description,
+                        Mode: r.method,
+                        Amount: Number(r.amount ?? 0),
+                        Reference: r.reference ?? "-",
+                      }));
+              const ws = XLSX.utils.json_to_sheet(dataRows);
+              const wb = XLSX.utils.book_new();
+              XLSX.utils.book_append_sheet(wb, ws, "Accounts");
+              XLSX.writeFile(wb, `accounts-${tab}-${todayIST()}.xlsx`);
+            }}
+          >
+            <FileDown className="h-3.5 w-3.5" /> Excel
+          </button>
+          <button type="button" className="btn-outline btn-sm" onClick={() => window.print()}>
+            <Printer className="h-3.5 w-3.5" /> Print
+          </button>
+          <button className="btn-outline btn-sm" onClick={openExpense}>
             <TrendingDown className="h-4 w-4" /> Add Expense
           </button>
-          <button className="btn-primary" onClick={() => openPayment()}>
+          <button className="btn-primary btn-sm" onClick={() => openPayment()}>
             <Plus className="h-4 w-4" /> Record Payment
           </button>
         </div>
@@ -385,7 +439,8 @@ export function AccountsManager({
         </div>
       </form>
 
-      <div className="mt-4 flex flex-wrap items-center gap-1 rounded-lg border border-ink-200 bg-white p-1">
+      <div id="accounts-export-section">
+      <div className="mt-4 flex flex-wrap items-center gap-1 rounded-lg border border-ink-200 bg-white p-1 no-print">
         <button className={`btn-sm rounded-md ${tab === "outstanding" ? "btn-dark" : "btn-ghost"}`} onClick={() => setTab("outstanding")}>
           <ReceiptText className="h-3.5 w-3.5" /> Outstanding <span className="ml-1 text-[10.5px] opacity-70">{outstanding.length}</span>
         </button>
@@ -1683,6 +1738,7 @@ export function AccountsManager({
           </div>
         </div>
       </Modal>
+      </div>
     </div>
   );
 }

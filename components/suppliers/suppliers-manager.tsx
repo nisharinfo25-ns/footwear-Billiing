@@ -284,6 +284,13 @@ export function SuppliersManager({
             <button
               type="button"
               className="btn-outline btn-sm"
+              onClick={() => void downloadPdf("suppliers-list-table", `suppliers-${todayIST()}.pdf`)}
+            >
+              PDF
+            </button>
+            <button
+              type="button"
+              className="btn-outline btn-sm"
               onClick={async () => {
                 const XLSX = await import("xlsx");
                 const ws = XLSX.utils.json_to_sheet(
@@ -302,6 +309,9 @@ export function SuppliersManager({
               }}
             >
               Excel
+            </button>
+            <button type="button" className="btn-outline btn-sm" onClick={() => window.print()}>
+              Print
             </button>
             <button className="btn-primary" onClick={openNew}>
               <Plus className="h-4 w-4" /> New Supplier
@@ -333,7 +343,7 @@ export function SuppliersManager({
             action={<button className="btn-primary btn-sm" onClick={openNew}><Plus className="h-3.5 w-3.5" /> New Supplier</button>}
           />
         ) : (
-          <div className="table-wrap">
+          <div id="suppliers-list-table" className="table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
@@ -481,7 +491,7 @@ export function SuppliersManager({
           {activeLedger.length === 0 ? (
             <div className="py-8 text-center text-[13px] text-ink-400">No ledger transactions recorded yet for this supplier.</div>
           ) : (
-            <div className="table-wrap">
+            <div id="suppliers-list-table" className="table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>
@@ -571,7 +581,7 @@ export function SuppliersManager({
               <div><strong>Date:</strong> {formatDate(viewPurchase.purchase_date)}</div>
               <div><strong>Total:</strong> {inr(viewPurchase.grand_total)} · <strong>Paid:</strong> {inr(viewPurchase.paid_amount)} · <strong>Due:</strong> {inr(viewPurchase.balance_due)}</div>
             </div>
-            <div className="table-wrap">
+            <div id="suppliers-list-table" className="table-wrap">
               <table className="data-table">
                 <thead>
                   <tr><th>#</th><th>Article</th><th>Product</th><th>Colour</th><th>Size</th><th className="text-right">Qty</th><th className="text-right">Pur. Rate</th><th className="text-right">Selling Price</th><th className="text-right">Total</th></tr>
