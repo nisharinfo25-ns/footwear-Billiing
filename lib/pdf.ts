@@ -4,63 +4,125 @@ import { toast } from "@/components/ui/toast";
 
 let pdfInFlight = false;
 
-function normalizeCssText(css: string, toRgba: (val: string) => string): string {
-  return css.replace(
-    /(oklab|oklch|lab|lch|color-mix|color)\((?:[^()]+|\([^()]*\))*\)/gi,
-    (match) => toRgba(match),
-  );
-}
+function createColorConverter(doc: Document): (val: string) => string {
+  const canvas = doc.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return () => "#101828";
 
-function normalizeCssColorsForCanvas(doc: Document, targetId: string) {
-  const probe = doc.createElement("canvas");
-  probe.width = 1;
-  probe.height = 1;
-  const ctx = probe.getContext("2d");
-  if (!ctx) return;
-
-  const toRgba = (colorStr: string): string => {
+  return (colorStr: string): string => {
     try {
       ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = "#101828";
+      ctx.fillStyle = "rgba(0, 0, 0, 0)";
       ctx.fillStyle = colorStr;
-      return ctx.fillStyle || "#101828";
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      if (a === 0) return "rgba(0, 0, 0, 0)";
+      if (a === 255) return `rgb(${r}, ${g}, ${b})`;
+      return `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
     } catch {
       return "#101828";
     }
   };
+}
 
-  // 1. Normalize inline <style> tags
-  for (const sheet of Array.from(doc.querySelectorAll("style"))) {
-    const css = sheet.textContent || "";
-    if (/oklab|oklch|\blab\(|\blch\(|color-mix|color\(/i.test(css)) {
-      sheet.textContent = normalizeCssText(css, toRgba);
+function normalizeCssText(css: string, toRgba: (val: string) => string): string {
+  let out = css;
+  // Iteratively resolve nested color functions from innermost outward (handles color-mix(in oklab, oklch(...), ...))
+  for (let pass = 0; pass < 3; pass++) {
+    const next = out.replace(
+      /(oklab|oklch|lab|lch|color-mix|color)\((?:[^()]+|\([^()]*\))*\)/gi,
+      (match) => {
+        if (/var\(/i.test(match)) return "#101828";
+        return toRgba(match);
+      },
+    );
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function collectCssRulesText(rules: CSSRuleList | undefined): string {
+  if (!rules) return "";
+  let out = "";
+  for (const rule of Array.from(rules)) {
+    const anyRule = rule as unknown as { cssRules?: CSSRuleList; cssText: string };
+    if (anyRule.cssRules && anyRule.cssRules.length > 0) {
+      out += collectCssRulesText(anyRule.cssRules) + "\n";
+    } else {
+      out += rule.cssText + "\n";
     }
   }
+  return out;
+}
 
-  // 2. Normalize external <link rel="stylesheet"> stylesheets (Tailwind v4 production CSS)
-  for (const link of Array.from(doc.querySelectorAll('link[rel="stylesheet"]'))) {
-    const sheet = (link as HTMLLinkElement).sheet;
-    if (!sheet) continue;
+function prepareClonedDocument(
+  liveDoc: Document,
+  clonedDoc: Document,
+  targetId: string,
+) {
+  const toRgba = createColorConverter(liveDoc);
+
+  // 1. Collect & normalize ALL live stylesheets (including external Tailwind v4 <link> CSS)
+  let allNormalizedCss = "";
+  for (const sheet of Array.from(liveDoc.styleSheets)) {
     try {
-      const rules = Array.from(sheet.cssRules || []);
-      const combined = rules.map((r) => r.cssText).join("\n");
-      const replacement = doc.createElement("style");
-      replacement.textContent = normalizeCssText(combined, toRgba);
-      link.parentNode?.replaceChild(replacement, link);
+      const raw = collectCssRulesText(sheet.cssRules);
+      if (raw) allNormalizedCss += normalizeCssText(raw, toRgba) + "\n";
     } catch {
-      // Cross-origin stylesheet: skip safely
+      // Cross-origin stylesheet: ignore
     }
   }
 
-  // 3. Hide .no-print inside clone & drop broken images that could taint/abort canvas
-  for (const el of Array.from(doc.querySelectorAll(".no-print"))) {
-    (el as HTMLElement).style.display = "none";
+  // Remove all <link rel="stylesheet"> and <style> from clonedDoc so html2canvas never parses raw oklch()
+  for (const el of Array.from(clonedDoc.querySelectorAll('link[rel="stylesheet"], style'))) {
+    el.remove();
   }
-  const root = doc.getElementById(targetId);
-  if (root) {
-    root.style.backgroundColor = "#ffffff";
-    root.style.color = "#101828";
-    for (const img of Array.from(root.querySelectorAll("img"))) {
+  const cleanStyle = clonedDoc.createElement("style");
+  cleanStyle.textContent = allNormalizedCss;
+  clonedDoc.head.appendChild(cleanStyle);
+
+  // 2. Also normalize computed color properties directly on the target subtree
+  const liveRoot = liveDoc.getElementById(targetId);
+  const clonedRoot = clonedDoc.getElementById(targetId);
+  if (liveRoot && clonedRoot) {
+    clonedRoot.style.backgroundColor = "#ffffff";
+    clonedRoot.style.color = "#101828";
+
+    const liveEls = [liveRoot, ...Array.from(liveRoot.querySelectorAll<HTMLElement>("*"))];
+    const clonedEls = [clonedRoot, ...Array.from(clonedRoot.querySelectorAll<HTMLElement>("*"))];
+    const colorProps = [
+      "color",
+      "backgroundColor",
+      "borderTopColor",
+      "borderRightColor",
+      "borderBottomColor",
+      "borderLeftColor",
+      "outlineColor",
+    ] as const;
+
+    for (let i = 0; i < Math.min(liveEls.length, clonedEls.length); i++) {
+      const orig = liveEls[i];
+      const clone = clonedEls[i];
+      const cs = liveDoc.defaultView?.getComputedStyle(orig);
+      if (!cs) continue;
+      for (const prop of colorProps) {
+        const val = cs[prop];
+        if (val && /oklab|oklch|\blab\(|\blch\(|color-mix|color\(/i.test(val)) {
+          clone.style[prop] = toRgba(val);
+        }
+      }
+      if (cs.boxShadow && /oklab|oklch|\blab\(|\blch\(|color-mix|color\(/i.test(cs.boxShadow)) {
+        clone.style.boxShadow = "none";
+      }
+    }
+
+    for (const el of Array.from(clonedRoot.querySelectorAll<HTMLElement>(".no-print"))) {
+      el.style.display = "none";
+    }
+    for (const img of Array.from(clonedRoot.querySelectorAll("img"))) {
       if (!img.complete || img.naturalWidth === 0) {
         img.remove();
       }
@@ -101,7 +163,7 @@ export async function downloadPdf(elementId: string, filename: string) {
       windowWidth: width,
       windowHeight: height,
       onclone: (clonedDoc) => {
-        normalizeCssColorsForCanvas(clonedDoc, elementId);
+        prepareClonedDocument(document, clonedDoc, elementId);
       },
     });
 
