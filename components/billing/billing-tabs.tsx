@@ -32,11 +32,13 @@ export type BillingListRow = {
   payment_status: string;
   status: string;
   subtotal: string | number;
-  tax_total: string | number;
+  gst_total?: string | number;
+  tax_total?: string | number;
   grand_total: string | number;
   amount_received: string | number;
   balance_due: string | number;
   notes: string | null;
+  created_at?: string;
 };
 
 export function GstInvoiceTab({
@@ -308,9 +310,31 @@ export function DraftsQuotationsTab({
             Non-posting estimates — stock and customer ledger are updated only when converted to a sale.
           </p>
         </div>
-        <button type="button" className="btn-outline btn-sm" onClick={() => void refresh()}>
-          Refresh
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className="btn-outline btn-sm"
+            onClick={async () => {
+              const XLSX = await import("xlsx");
+              const ws = XLSX.utils.json_to_sheet(
+                rows.map((r) => ({
+                  "Quotation No": r.invoice_number || `QT-${r.id.slice(0, 6).toUpperCase()}`,
+                  Date: formatDate(r.invoice_date),
+                  Customer: r.customer_name,
+                  "Total Amount": Number(r.grand_total ?? 0),
+                })),
+              );
+              const wb = XLSX.utils.book_new();
+              XLSX.utils.book_append_sheet(wb, ws, "Quotations");
+              XLSX.writeFile(wb, `quotations-${todayIST()}.xlsx`);
+            }}
+          >
+            Excel
+          </button>
+          <button type="button" className="btn-outline btn-sm" onClick={() => void refresh()}>
+            Refresh
+          </button>
+        </div>
       </div>
       <div className="overflow-x-auto">
         {rows.length === 0 ? (
@@ -387,6 +411,7 @@ export function BillHistoryTab({
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<BillingListRow[]>(initialBills);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [returnTarget, setReturnTarget] = useState<any | null>(null);
   const [returnQtyMap, setReturnQtyMap] = useState<Record<string, { qty: string; damaged: boolean }>>({});
@@ -435,15 +460,41 @@ export function BillHistoryTab({
 
   async function searchBills(queryText: string) {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await fetch(`/api/invoices?mode=list&status=all&q=${encodeURIComponent(queryText)}`, { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && Array.isArray(data.rows)) {
+      if (!res.ok) {
+        setLoadError(data.error ?? "Could not load bill history.");
+        return;
+      }
+      if (Array.isArray(data.rows)) {
         setRows(data.rows.filter((r: BillingListRow) => r.status !== "draft"));
       }
+    } catch {
+      setLoadError("Network error while loading bill history.");
     } finally {
       setLoading(false);
     }
+  }
+
+  async function exportBillsExcel() {
+    const XLSX = await import("xlsx");
+    const ws = XLSX.utils.json_to_sheet(
+      rows.map((r) => ({
+        "Bill No": r.invoice_number ?? "-",
+        Date: formatDate(r.invoice_date),
+        Customer: r.customer_name,
+        Mode: r.payment_type,
+        "Bill Amount": Number(r.grand_total ?? 0),
+        Received: Number(r.amount_received ?? 0),
+        Balance: Number(r.balance_due ?? 0),
+        Status: r.status === "cancelled" ? "Cancelled" : PAYMENT_STATUS_LABELS[r.payment_status] ?? r.payment_status,
+      })),
+    );
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Bill History");
+    XLSX.writeFile(wb, `bill-history-${todayIST()}.xlsx`);
   }
 
   async function openReturnModal(id: string) {
@@ -524,23 +575,35 @@ export function BillHistoryTab({
       <section className="card">
         <div className="card-header">
           <h2 className="card-title">Sales Bill History</h2>
-          <div className="relative w-72">
-            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-ink-400" />
-            <input
-              className="input h-8 pl-8 text-[12px]"
-              placeholder="Search bill no, customer, phone..."
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                void searchBills(e.target.value);
-              }}
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-72">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-ink-400" />
+              <input
+                className="input h-8 pl-8 text-[12px]"
+                placeholder="Search bill no, customer, phone..."
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  void searchBills(e.target.value);
+                }}
+              />
+            </div>
+            <button type="button" className="btn-outline btn-sm" onClick={() => void exportBillsExcel()}>
+              Excel
+            </button>
           </div>
         </div>
         <div className="overflow-x-auto">
           {loading ? (
             <div className="flex items-center justify-center py-8 text-ink-400">
               <Spinner />
+            </div>
+          ) : loadError ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-red-50 p-4 text-[13px] text-red-700">
+              <span>Could not load bill history: {loadError}</span>
+              <button type="button" className="btn-outline btn-sm" onClick={() => void searchBills(q)}>
+                Retry
+              </button>
             </div>
           ) : rows.length === 0 ? (
             <EmptyState title="No sales bills yet" description="Completed sales bills will appear here." />

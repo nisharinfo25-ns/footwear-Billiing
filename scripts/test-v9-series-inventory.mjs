@@ -198,6 +198,15 @@ try {
   const hsnCheck = await db.query(`select distinct hsn_code from public.invoice_items where company_id=$1`, [COMPANY_ID]);
   assert.equal(hsnCheck.rows[0].hsn_code, "6402");
 
+  // Verify exact Bill History & Quotation History projections used in BillingPage and /api/invoices
+  const billHistCheck = await db.query(
+    `select id, invoice_number, invoice_date, customer_id, customer_name, customer_phone, customer_gstin, supply_type, payment_type, payment_status, status, subtotal, gst_total, grand_total, amount_received, balance_due, notes, created_at
+       from public.invoices where company_id=$1 and status <> 'draft' order by created_at desc limit 50`,
+    [COMPANY_ID],
+  );
+  assert.equal(billHistCheck.rows.length, 1, "Bill History query must return the completed bill");
+  assert.equal(Number(billHistCheck.rows[0].grand_total), 3840);
+
   const dashRes = await db.query(`select public.rpc_dashboard_summary('2026-06-03', '2026-05-20', 6) as d`);
   assert.equal(Number(dashRes.rows[0].d.totalStockPairs), 85);
 

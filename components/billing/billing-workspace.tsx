@@ -180,6 +180,7 @@ export function BillingWorkspace({
     draft ? "sales" : initialTab,
   );
   const [salesHistory, setSalesHistory] = useState<BillingListRow[]>(initialSales);
+  const [draftsList, setDraftsList] = useState<BillingListRow[]>(initialDrafts);
 
   const preselectedCust = initialCustomerId
     ? customers.find((c) => c.id === initialCustomerId)
@@ -589,6 +590,7 @@ export function BillingWorkspace({
       const data = await res.json().catch(() => ({}));
       if (res.ok && Array.isArray(data.rows)) {
         setSalesHistory(data.rows.filter((r: BillingListRow) => r.status !== "draft"));
+        setDraftsList(data.rows.filter((r: BillingListRow) => r.status === "draft"));
       }
     } catch {
       /* ignore */
@@ -716,6 +718,7 @@ export function BillingWorkspace({
       if (status === "draft") {
         toast(data.duplicate ? "Quotation already generated." : `Quotation ${data.invoiceNumber ?? ""} generated (no stock/ledger impact).`);
         setDraftId(data.id);
+        await refreshHistory();
         if (printAfter) router.push(`/invoices/${data.id}?print=1`);
         else router.refresh();
         return;
@@ -828,7 +831,7 @@ export function BillingWorkspace({
 
       {activeTab === "drafts" ? (
         <DraftsQuotationsTab
-          initialDrafts={initialDrafts}
+          initialDrafts={draftsList}
           onEditDraft={(id) => router.push(`/billing?draft=${id}`)}
         />
       ) : null}

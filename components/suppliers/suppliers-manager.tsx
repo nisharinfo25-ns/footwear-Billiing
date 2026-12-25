@@ -280,9 +280,33 @@ export function SuppliersManager({
         title="Suppliers & Ledger"
         subtitle="Manage footwear distributors, purchase payables, supplier payments, and running ledgers."
         actions={
-          <button className="btn-primary" onClick={openNew}>
-            <Plus className="h-4 w-4" /> New Supplier
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-outline btn-sm"
+              onClick={async () => {
+                const XLSX = await import("xlsx");
+                const ws = XLSX.utils.json_to_sheet(
+                  filtered.map((s) => ({
+                    Name: s.name,
+                    Phone: s.phone || "-",
+                    "Total Purchases": s.total_purchases,
+                    "Total Paid": s.total_paid,
+                    "Total Returns": s.total_returns,
+                    "Outstanding Payable": s.outstanding_payable,
+                  })),
+                );
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "Suppliers");
+                XLSX.writeFile(wb, `suppliers-${todayIST()}.xlsx`);
+              }}
+            >
+              Excel
+            </button>
+            <button className="btn-primary" onClick={openNew}>
+              <Plus className="h-4 w-4" /> New Supplier
+            </button>
+          </div>
         }
       />
 

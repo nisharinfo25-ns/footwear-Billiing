@@ -246,7 +246,29 @@ export function CustomersManager({
           <h1 className="page-title">Customers</h1>
           <p className="page-subtitle">Wholesale buyers, GSTINs, credit limits and outstanding balances.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn-outline btn-sm"
+            onClick={async () => {
+              const XLSX = await import("xlsx");
+              const ws = XLSX.utils.json_to_sheet(
+                filtered.map((c) => ({
+                  Name: c.name,
+                  Phone: c.phone || "-",
+                  State: c.state || "-",
+                  "Opening Balance": Number(c.opening_balance ?? 0),
+                  "Total Bills": Number(c.invoice_count ?? 0),
+                  "Outstanding Balance": Number(c.outstanding ?? 0),
+                })),
+              );
+              const wb = XLSX.utils.book_new();
+              XLSX.utils.book_append_sheet(wb, ws, "Customers");
+              XLSX.writeFile(wb, `customers-${new Date().toISOString().slice(0, 10)}.xlsx`);
+            }}
+          >
+            Excel
+          </button>
           <Link href="/billing" className="btn-outline btn-sm"><UserPlus className="h-3.5 w-3.5" /> Bill a customer</Link>
           <button className="btn-primary btn-sm" onClick={openNew}><Plus className="h-3.5 w-3.5" /> New Customer</button>
         </div>

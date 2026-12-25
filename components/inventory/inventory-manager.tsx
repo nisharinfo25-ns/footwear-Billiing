@@ -16,9 +16,11 @@ import {
 import { Modal } from "@/components/ui/modal";
 import { Badge, EmptyState, Spinner } from "@/components/ui";
 import { toast } from "@/components/ui/toast";
+import { FOOTWEAR_CATEGORIES } from "@/lib/constants";
 import { formatDate, todayIST } from "@/lib/dates";
 import { inr, num } from "@/lib/money";
 import { downloadPdf } from "@/lib/pdf";
+import { parseFootwearSizeRange } from "@/lib/size-range";
 import { ManualStockEntryWorkspace, type StockEntryRecord } from "@/components/inventory/manual-stock-entry";
 
 export type InventoryVariant = {
@@ -102,6 +104,80 @@ export function InventoryManager({
   const [selected, setSelected] = useState<InventoryVariant | null>(null);
   const [form, setForm] = useState({ quantity: "", movementType: "adjustment", notes: "" });
   const [busy, setBusy] = useState(false);
+  const [prodModalOpen, setProdModalOpen] = useState(false);
+  const [newProd, setNewProd] = useState({
+    articleNumber: "",
+    name: "",
+    category: "Men",
+    colour: "Black",
+    sizeRange: "7*10",
+    hsnCode: "6402",
+    purchaseRate: "",
+    wholesaleRate: "",
+    openingStock: "0",
+  });
+
+  async function saveNewProduct() {
+    if (!newProd.articleNumber.trim() || !newProd.name.trim()) {
+      toast("Article number and product name are required.", "error");
+      return;
+    }
+    const { sizes, error } = parseFootwearSizeRange(newProd.sizeRange);
+    if (error || sizes.length === 0) {
+      toast(error || "Enter a valid size series (e.g. 7*10).", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch("/api/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          articleNumber: newProd.articleNumber.trim(),
+          name: newProd.name.trim(),
+          category: newProd.category,
+          colour: newProd.colour.trim() || "Black",
+          sizeRange: newProd.sizeRange.trim(),
+          hsnCode: newProd.hsnCode.trim() || "6402",
+          purchaseRate: Number(newProd.purchaseRate) || 0,
+          wholesaleRate: Number(newProd.wholesaleRate) || 0,
+          mrp: 0,
+          gstRate: 0,
+          unit: "pairs",
+          active: true,
+          variants: sizes.map((sz) => ({
+            size: sz,
+            colour: newProd.colour.trim() || "Black",
+            sku: `${newProd.articleNumber.trim()}-${(newProd.colour.trim() || "STD").slice(0, 3).toUpperCase()}-${newProd.sizeRange.trim()}-${sz}`,
+            purchaseRate: Number(newProd.purchaseRate) || 0,
+            wholesaleRate: Number(newProd.wholesaleRate) || 0,
+            openingStock: Number(newProd.openingStock) || 0,
+            active: true,
+          })),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not create product.");
+      toast("Product catalogue created in Inventory.");
+      setProdModalOpen(false);
+      setNewProd({
+        articleNumber: "",
+        name: "",
+        category: "Men",
+        colour: "Black",
+        sizeRange: "7*10",
+        hsnCode: "6402",
+        purchaseRate: "",
+        wholesaleRate: "",
+        openingStock: "0",
+      });
+      router.refresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not create product.", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const categories = useMemo(
     () => Array.from(new Set(variants.map((v) => v.category).filter(Boolean))).sort() as string[],
@@ -213,12 +289,35 @@ export function InventoryManager({
 
   async function exportExcel() {
     const XLSX = await import("xlsx");
-    const rows = variants.map((v) => ({
+    if (tab === "movements") {
+      const mRows = movements.map((m) => ({
+        DateTime: m.created_at.slice(0, 16).replace("T", " "),
+        Article: m.article_number,
+        Product: m.name,
+        Colour: m.colour || "-",
+        Size: m.size || "-",
+        Type: m.movement_type,
+        Previous: m.previous_stock ?? "-",
+        Quantity: num(m.quantity),
+        Updated: m.balance_after ?? "-",
+        Reference: m.reference_number || m.notes || m.reference_type || "-",
+        By: m.created_by_name || "-",
+      }));
+      const sheet = XLSX.utils.json_to_sheet(mRows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, sheet, "Stock Movements");
+      XLSX.writeFile(wb, `stock-movements-${todayIST()}.xlsx`);
+      return;
+    }
+    const filteredVariants = filtered.flatMap((g) => g.variants);
+    const rows = filteredVariants.map((v) => ({
       Article: v.article_number,
       Product: v.name,
       Category: v.category ?? "",
+      Series: v.size_series || v.size_range || "-",
       Colour: v.colour,
       Size: v.size,
+      HSN: v.hsn_code || "6402",
       SKU: v.sku ?? "",
       "Available Pairs": num(v.stock_quantity),
       "Purchase Rate": num(v.purchase_rate ?? 0),
@@ -278,10 +377,17 @@ export function InventoryManager({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            className="btn-outline btn-sm"
+            onClick={() => setProdModalOpen(true)}
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Product
+          </button>
+          <button
+            type="button"
             className="btn-primary btn-sm"
             onClick={() => setTab("manual")}
           >
-            <Plus className="h-3.5 w-3.5" /> Add Stock (Manual)
+            <Plus className="h-3.5 w-3.5" /> Add Stock
           </button>
           <button
             type="button"
@@ -504,6 +610,82 @@ export function InventoryManager({
           <div>
             <label className="label">Reason / Notes</label>
             <input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={prodModalOpen}
+        onClose={() => setProdModalOpen(false)}
+        title="Add Product Catalogue"
+        subtitle="Create a new footwear product & size series directly from Inventory (no supplier transaction)."
+        size="lg"
+        footer={
+          <>
+            <button type="button" className="btn-outline btn-sm" onClick={() => setProdModalOpen(false)}>Cancel</button>
+            <button type="button" className="btn-primary btn-sm" onClick={() => void saveNewProduct()} disabled={busy}>
+              {busy ? <Spinner /> : null} Save Product
+            </button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
+          <div>
+            <label className="label">Article Number *</label>
+            <input
+              className="input uppercase"
+              placeholder="e.g. 0000 or 1221"
+              value={newProd.articleNumber}
+              onChange={(e) => {
+                const art = e.target.value.toUpperCase();
+                const existing = variants.find((v) => v.article_number.trim().toLowerCase() === art.trim().toLowerCase());
+                setNewProd((p) => ({
+                  ...p,
+                  articleNumber: art,
+                  name: existing ? existing.name : p.name,
+                  hsnCode: existing?.hsn_code || p.hsnCode,
+                }));
+              }}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="label">Product Name *</label>
+            <input
+              className="input"
+              placeholder="e.g. Walkaro Slipper"
+              value={newProd.name}
+              onChange={(e) => setNewProd({ ...newProd, name: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="label">Category</label>
+            <select className="select" value={newProd.category} onChange={(e) => setNewProd({ ...newProd, category: e.target.value })}>
+              {FOOTWEAR_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="label">Colour *</label>
+            <input className="input" value={newProd.colour} onChange={(e) => setNewProd({ ...newProd, colour: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">Size Series (e.g. 7*10) *</label>
+            <input className="input" value={newProd.sizeRange} onChange={(e) => setNewProd({ ...newProd, sizeRange: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">HSN Code *</label>
+            <input className="input" value={newProd.hsnCode} onChange={(e) => setNewProd({ ...newProd, hsnCode: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">Purchase Rate (₹)</label>
+            <input type="number" min="0" step="0.01" className="input" value={newProd.purchaseRate} onChange={(e) => setNewProd({ ...newProd, purchaseRate: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">Selling Price (₹)</label>
+            <input type="number" min="0" step="0.01" className="input" value={newProd.wholesaleRate} onChange={(e) => setNewProd({ ...newProd, wholesaleRate: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">Opening Stock / Size</label>
+            <input type="number" min="0" className="input" value={newProd.openingStock} onChange={(e) => setNewProd({ ...newProd, openingStock: e.target.value })} />
           </div>
         </div>
       </Modal>

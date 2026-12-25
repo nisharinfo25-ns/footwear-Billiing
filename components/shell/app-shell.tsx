@@ -212,7 +212,38 @@ export function AppShell({
           </Link>
         </header>
 
-        <main className="app-content">{children}</main>
+        <main
+          className="app-content"
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.defaultPrevented || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+            const target = e.target as HTMLElement | null;
+            if (!target) return;
+            const tag = target.tagName;
+            if (tag !== "INPUT" && tag !== "SELECT") return;
+            if (target instanceof HTMLInputElement) {
+              const t = target.type;
+              if (t === "submit" || t === "button" || t === "checkbox" || t === "radio" || t === "file") return;
+            }
+            if (target.dataset.enterHandled === "true") return;
+            const scope = target.closest("form, [role='dialog'], section, main") ?? document;
+            const fields = Array.from(
+              scope.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+                "input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='file']):not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled]):not([readonly])",
+              ),
+            ).filter((el) => el.offsetParent !== null && el.tabIndex !== -1);
+            const idx = fields.indexOf(target as HTMLInputElement | HTMLSelectElement);
+            if (idx >= 0 && idx + 1 < fields.length) {
+              e.preventDefault();
+              const next = fields[idx + 1];
+              next.focus();
+              if (next instanceof HTMLInputElement && typeof next.select === "function") {
+                next.select();
+              }
+            }
+          }}
+        >
+          {children}
+        </main>
       </div>
     </div>
   );

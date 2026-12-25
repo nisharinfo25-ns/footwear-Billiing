@@ -69,14 +69,14 @@ export default async function BillingPage({
       getNextInvoicePreview(companyId, session.settings),
       supabase
         .from("invoices")
-        .select("id, invoice_number, invoice_date, customer_id, customer_name, customer_phone, customer_gstin, supply_type, payment_type, payment_status, status, subtotal, tax_total, grand_total, amount_received, balance_due, notes")
+        .select("id, invoice_number, invoice_date, customer_id, customer_name, customer_phone, customer_gstin, supply_type, payment_type, payment_status, status, subtotal, gst_total, grand_total, amount_received, balance_due, notes, created_at")
         .eq("company_id", companyId)
         .neq("status", "draft")
         .order("created_at", { ascending: false })
         .limit(50),
       supabase
         .from("invoices")
-        .select("id, invoice_number, invoice_date, customer_id, customer_name, customer_phone, customer_gstin, supply_type, payment_type, payment_status, status, subtotal, tax_total, grand_total, amount_received, balance_due, notes")
+        .select("id, invoice_number, invoice_date, customer_id, customer_name, customer_phone, customer_gstin, supply_type, payment_type, payment_status, status, subtotal, gst_total, grand_total, amount_received, balance_due, notes, created_at")
         .eq("company_id", companyId)
         .eq("status", "draft")
         .order("created_at", { ascending: false })

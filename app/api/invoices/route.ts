@@ -72,7 +72,7 @@ export async function GET(request: NextRequest) {
       let req = supabase
         .from("invoices")
         .select(
-          "id, invoice_number, invoice_date, customer_id, customer_name, customer_phone, customer_gstin, supply_type, payment_type, payment_status, status, subtotal, tax_total, grand_total, amount_received, balance_due, created_at, notes",
+          "id, invoice_number, invoice_date, customer_id, customer_name, customer_phone, customer_gstin, supply_type, payment_type, payment_status, status, subtotal, gst_total, grand_total, amount_received, balance_due, created_at, notes",
         )
         .eq("company_id", auth.session.companyId)
         .order("created_at", { ascending: false })
