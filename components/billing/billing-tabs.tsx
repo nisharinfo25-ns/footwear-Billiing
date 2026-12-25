@@ -6,18 +6,20 @@ import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
   FileCheck2,
+  FileDown,
   FilePenLine,
   Printer,
   RotateCcw,
   Search,
   Trash2,
 } from "lucide-react";
-import { Badge, EmptyState, Spinner } from "@/components/ui";
+import { Badge, EmptyState, Spinner, StatCard } from "@/components/ui";
 import { Modal } from "@/components/ui/modal";
 import { toast } from "@/components/ui/toast";
 import { PAYMENT_STATUS_LABELS } from "@/lib/constants";
 import { formatDate, todayIST } from "@/lib/dates";
 import { inr } from "@/lib/money";
+import { downloadPdf } from "@/lib/pdf";
 
 export type BillingListRow = {
   id: string;
@@ -206,7 +208,14 @@ export function DraftsQuotationsTab({
 }) {
   const router = useRouter();
   const [rows, setRows] = useState<BillingListRow[]>(initialDrafts);
+  const [q, setQ] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRows(initialDrafts);
+  }, [initialDrafts]);
 
   async function refresh() {
     const res = await fetch("/api/invoices?mode=list&status=draft");
@@ -301,104 +310,162 @@ export function DraftsQuotationsTab({
     }
   }
 
+  const filteredRows = rows.filter((r) => {
+    if (from && r.invoice_date < from) return false;
+    if (to && r.invoice_date > to) return false;
+    const term = q.trim().toLowerCase();
+    if (!term) return true;
+    return (
+      (r.invoice_number ?? "").toLowerCase().includes(term) ||
+      r.customer_name.toLowerCase().includes(term) ||
+      (r.customer_phone ?? "").toLowerCase().includes(term)
+    );
+  });
+
+  const totalQuotAmount = filteredRows.reduce((s, r) => s + Number(r.grand_total ?? 0), 0);
+
   return (
-    <section className="card">
-      <div className="card-header">
-        <div>
-          <h2 className="card-title">Drafts &amp; Quotations</h2>
-          <p className="text-[11.5px] text-ink-400">
-            Non-posting estimates — stock and customer ledger are updated only when converted to a sale.
-          </p>
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+        <StatCard label="Total Quotations" value={filteredRows.length.toLocaleString("en-IN")} hint="Non-posting estimates" accent="blue" />
+        <StatCard label="Quotation Value" value={inr(totalQuotAmount, 0)} hint="Filtered quotation total" accent="gold" />
+        <StatCard label="Stock Impact" value="0 Pairs" hint="Quotations never deduct stock" accent="green" />
+      </div>
+
+      <div className="card p-3">
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-4">
+          <div className="relative md:col-span-2">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
+            <input
+              className="input pl-8"
+              placeholder="Search quotation no. or customer..."
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </div>
+          <div className="flex gap-2 md:col-span-2">
+            <input type="date" className="input" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
+            <input type="date" className="input" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
+            <button
+              type="button"
+              className="btn-outline btn-sm shrink-0"
+              onClick={() => void downloadPdf("quotation-history-table", `quotations-${todayIST()}.pdf`)}
+            >
+              <FileDown className="h-3.5 w-3.5" /> PDF
+            </button>
+            <button
+              type="button"
+              className="btn-outline btn-sm shrink-0"
+              onClick={async () => {
+                const XLSX = await import("xlsx");
+                const ws = XLSX.utils.json_to_sheet(
+                  filteredRows.map((r) => ({
+                    "Quotation No": r.invoice_number || `QT-${r.id.slice(0, 6).toUpperCase()}`,
+                    Date: formatDate(r.invoice_date),
+                    Customer: r.customer_name,
+                    "Total Amount": Number(r.grand_total ?? 0),
+                    Status: "Quotation",
+                  })),
+                );
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "Quotations");
+                XLSX.writeFile(wb, `quotations-${todayIST()}.xlsx`);
+              }}
+            >
+              <FileDown className="h-3.5 w-3.5" /> Excel
+            </button>
+            <button type="button" className="btn-outline btn-sm shrink-0" onClick={() => window.print()}>
+              <Printer className="h-3.5 w-3.5" /> Print
+            </button>
+          </div>
         </div>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            className="btn-outline btn-sm"
-            onClick={async () => {
-              const XLSX = await import("xlsx");
-              const ws = XLSX.utils.json_to_sheet(
-                rows.map((r) => ({
-                  "Quotation No": r.invoice_number || `QT-${r.id.slice(0, 6).toUpperCase()}`,
-                  Date: formatDate(r.invoice_date),
-                  Customer: r.customer_name,
-                  "Total Amount": Number(r.grand_total ?? 0),
-                })),
-              );
-              const wb = XLSX.utils.book_new();
-              XLSX.utils.book_append_sheet(wb, ws, "Quotations");
-              XLSX.writeFile(wb, `quotations-${todayIST()}.xlsx`);
-            }}
-          >
-            Excel
-          </button>
+      </div>
+
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Quotation History</h2>
+            <p className="text-[11.5px] text-ink-400">
+              Non-posting estimates — stock and customer ledger are updated only when converted to a bill.
+            </p>
+          </div>
           <button type="button" className="btn-outline btn-sm" onClick={() => void refresh()}>
             Refresh
           </button>
         </div>
-      </div>
-      <div className="overflow-x-auto">
-        {rows.length === 0 ? (
+        {filteredRows.length === 0 ? (
           <EmptyState
-            title="No drafts or quotations"
-            description="Click Save Draft in Sales Bill to create a non-posting quotation."
+            title="No quotations found"
+            description="Click Generate Quotation in Billing to create a non-posting quotation."
           />
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Quotation No</th>
-                <th>Date</th>
-                <th>Customer</th>
-                <th className="num">Total Amount</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td className="font-semibold text-ink-900">{r.invoice_number || `QT-${r.id.slice(0, 6).toUpperCase()}`}</td>
-                  <td>{formatDate(r.invoice_date)}</td>
-                  <td>
-                    <div className="font-medium text-ink-900">{r.customer_name}</div>
-                    <div className="text-[10.5px] text-ink-400">{r.customer_phone || "-"}</div>
-                  </td>
-                  <td className="num font-semibold">{inr(r.grand_total)}</td>
-                  <td>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        className="btn-outline btn-sm"
-                        onClick={() => onEditDraft(r.id)}
-                      >
-                        <FilePenLine className="h-3.5 w-3.5" /> Edit
-                      </button>
-                      <Link href={`/invoices/${r.id}?print=1`} className="btn-outline btn-sm">
-                        <Printer className="h-3.5 w-3.5" /> Quotation PDF
-                      </Link>
-                      <button
-                        type="button"
-                        className="btn-primary btn-sm"
-                        onClick={() => onEditDraft(r.id)}
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Convert to Bill
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-outline btn-sm text-red-700"
-                        disabled={busyId === r.id}
-                        onClick={() => void deleteDraft(r.id)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
+          <div id="quotation-history-table" className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Quotation No</th>
+                  <th>Date</th>
+                  <th>Customer</th>
+                  <th className="text-right">Quotation Amount</th>
+                  <th>Status</th>
+                  <th className="text-right">Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {filteredRows.map((r) => (
+                  <tr key={r.id}>
+                    <td className="whitespace-nowrap font-semibold text-ink-900">
+                      {r.invoice_number || `QT-${r.id.slice(0, 6).toUpperCase()}`}
+                    </td>
+                    <td className="whitespace-nowrap">{formatDate(r.invoice_date)}</td>
+                    <td className="max-w-[220px]">
+                      <div className="truncate font-medium text-ink-900">{r.customer_name}</div>
+                    </td>
+                    <td className="whitespace-nowrap text-right font-semibold">{inr(r.grand_total)}</td>
+                    <td>
+                      <Badge tone="neutral">Quotation</Badge>
+                    </td>
+                    <td>
+                      <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          className="btn-outline btn-xs"
+                          onClick={() => onEditDraft(r.id)}
+                          title="Edit Quotation"
+                        >
+                          <FilePenLine className="h-3.5 w-3.5" /> Edit
+                        </button>
+                        <Link href={`/invoices/${r.id}?print=1`} className="btn-outline btn-xs" title="View / Print Quotation PDF">
+                          <Printer className="h-3.5 w-3.5" /> PDF
+                        </Link>
+                        <button
+                          type="button"
+                          className="btn-primary btn-xs"
+                          onClick={() => onEditDraft(r.id)}
+                          title="Convert Quotation to Sales Bill"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Convert
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-xs text-red-700"
+                          disabled={busyId === r.id}
+                          onClick={() => void deleteDraft(r.id)}
+                          title="Delete Quotation"
+                          aria-label="Delete Quotation"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }
 
@@ -409,6 +476,9 @@ export function BillHistoryTab({
 }) {
   const router = useRouter();
   const [q, setQ] = useState("");
+  const [payFilter, setPayFilter] = useState("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [rows, setRows] = useState<BillingListRow[]>(initialBills);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -570,100 +640,153 @@ export function BillHistoryTab({
     setRows(initialBills);
   }, [initialBills]);
 
+  const filteredRows = rows.filter((r) => {
+    if (payFilter !== "all" && r.payment_status !== payFilter) return false;
+    if (from && r.invoice_date < from) return false;
+    if (to && r.invoice_date > to) return false;
+    return true;
+  });
+
+  const billStats = filteredRows.reduce(
+    (acc, r) => {
+      if (r.status === "issued") {
+        acc.total += Number(r.grand_total ?? 0);
+        acc.received += Number(r.amount_received ?? 0);
+        acc.due += Number(r.balance_due ?? 0);
+      }
+      return acc;
+    },
+    { total: 0, received: 0, due: 0 },
+  );
+
   return (
-    <>
-      <section className="card">
-        <div className="card-header">
-          <h2 className="card-title">Sales Bill History</h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-72">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-ink-400" />
-              <input
-                className="input h-8 pl-8 text-[12px]"
-                placeholder="Search bill no, customer, phone..."
-                value={q}
-                onChange={(e) => {
-                  setQ(e.target.value);
-                  void searchBills(e.target.value);
-                }}
-              />
-            </div>
-            <button type="button" className="btn-outline btn-sm" onClick={() => void exportBillsExcel()}>
-              Excel
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatCard label="Total Bills" value={filteredRows.length.toLocaleString("en-IN")} hint="Completed sales bills" accent="blue" />
+        <StatCard label="Bill Amount" value={inr(billStats.total, 0)} hint="Total billed value" accent="gold" />
+        <StatCard label="Received Amount" value={inr(billStats.received, 0)} hint="Payments collected" accent="green" />
+        <StatCard label="Outstanding" value={inr(billStats.due, 0)} hint="Customer balance due" accent={billStats.due > 0 ? "red" : "green"} />
+      </div>
+
+      <div className="card p-3">
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-5">
+          <div className="relative md:col-span-2">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
+            <input
+              className="input pl-8"
+              placeholder="Search bill no, customer, phone..."
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                void searchBills(e.target.value);
+              }}
+            />
+          </div>
+          <select className="select" value={payFilter} onChange={(e) => setPayFilter(e.target.value)} aria-label="Payment status">
+            <option value="all">All payment statuses</option>
+            <option value="paid">Paid</option>
+            <option value="partial">Partially Paid</option>
+            <option value="unpaid">Unpaid</option>
+          </select>
+          <div className="flex gap-2 md:col-span-2">
+            <input type="date" className="input" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
+            <input type="date" className="input" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
+            <button
+              type="button"
+              className="btn-outline btn-sm shrink-0"
+              onClick={() => void downloadPdf("bill-history-table", `bill-history-${todayIST()}.pdf`)}
+            >
+              <FileDown className="h-3.5 w-3.5" /> PDF
+            </button>
+            <button type="button" className="btn-outline btn-sm shrink-0" onClick={() => void exportBillsExcel()}>
+              <FileDown className="h-3.5 w-3.5" /> Excel
+            </button>
+            <button type="button" className="btn-outline btn-sm shrink-0" onClick={() => window.print()}>
+              <Printer className="h-3.5 w-3.5" /> Print
             </button>
           </div>
         </div>
-        <div className="overflow-x-auto">
-          {loading ? (
-            <div className="flex items-center justify-center py-8 text-ink-400">
-              <Spinner />
-            </div>
-          ) : loadError ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-red-50 p-4 text-[13px] text-red-700">
-              <span>Could not load bill history: {loadError}</span>
-              <button type="button" className="btn-outline btn-sm" onClick={() => void searchBills(q)}>
-                Retry
-              </button>
-            </div>
-          ) : rows.length === 0 ? (
-            <EmptyState title="No sales bills yet" description="Completed sales bills will appear here." />
-          ) : (
-            <table className="table">
+      </div>
+
+      <section className="card">
+        <div className="card-header">
+          <h2 className="card-title">Sales Bill History</h2>
+          <button type="button" className="btn-outline btn-sm" onClick={() => void searchBills(q)}>
+            Refresh
+          </button>
+        </div>
+        {loading ? (
+          <div className="flex items-center justify-center py-8 text-ink-400">
+            <Spinner />
+          </div>
+        ) : loadError ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-red-50 p-4 text-[13px] text-red-700">
+            <span>Could not load bill history: {loadError}</span>
+            <button type="button" className="btn-outline btn-sm" onClick={() => void searchBills(q)}>
+              Retry
+            </button>
+          </div>
+        ) : filteredRows.length === 0 ? (
+          <EmptyState title="No sales bills found" description="Completed sales bills will appear here." />
+        ) : (
+          <div id="bill-history-table" className="table-wrap">
+            <table className="data-table">
               <thead>
                 <tr>
                   <th>Bill No</th>
                   <th>Date</th>
                   <th>Customer</th>
                   <th>Mode</th>
-                  <th className="num">Total</th>
-                  <th className="num">Received</th>
-                  <th className="num">Balance</th>
+                  <th className="text-right">Bill Amount</th>
+                  <th className="text-right">Received</th>
+                  <th className="text-right">Outstanding</th>
                   <th>Status</th>
-                  <th>Actions</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {filteredRows.map((r) => (
                   <tr key={r.id}>
-                    <td className="font-semibold text-ink-900">{r.invoice_number}</td>
-                    <td>{formatDate(r.invoice_date)}</td>
-                    <td>
-                      <div className="font-medium text-ink-900">{r.customer_name}</div>
-                      <div className="text-[10.5px] text-ink-400">{r.customer_phone || "-"}</div>
+                    <td className="whitespace-nowrap font-semibold text-ink-900">{r.invoice_number}</td>
+                    <td className="whitespace-nowrap">{formatDate(r.invoice_date)}</td>
+                    <td className="max-w-[200px]">
+                      <div className="truncate font-medium text-ink-900">{r.customer_name}</div>
                     </td>
-                    <td className="uppercase text-[11px]">{r.payment_type}</td>
-                    <td className="num font-semibold">{inr(r.grand_total)}</td>
-                    <td className="num text-emerald-700">{inr(r.amount_received)}</td>
-                    <td className="num font-semibold text-red-700">{inr(r.balance_due)}</td>
-                    <td>
+                    <td className="whitespace-nowrap uppercase text-[11px]">{r.payment_type}</td>
+                    <td className="whitespace-nowrap text-right font-semibold">{inr(r.grand_total)}</td>
+                    <td className="whitespace-nowrap text-right text-emerald-700">{inr(r.amount_received)}</td>
+                    <td className="whitespace-nowrap text-right font-semibold text-red-700">{inr(r.balance_due)}</td>
+                    <td className="whitespace-nowrap">
                       <Badge tone={r.status === "cancelled" ? "danger" : r.payment_status === "paid" ? "success" : "warning"}>
                         {r.status === "cancelled" ? "Cancelled" : PAYMENT_STATUS_LABELS[r.payment_status] ?? r.payment_status}
                       </Badge>
                     </td>
                     <td>
-                      <div className="flex flex-wrap gap-1.5">
-                        <Link href={`/invoices/${r.id}`} className="btn-outline btn-sm">
-                          <Printer className="h-3.5 w-3.5" /> View / Print
+                      <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                        <Link href={`/invoices/${r.id}`} className="btn-outline btn-xs" title="View / Print Bill">
+                          <Printer className="h-3.5 w-3.5" /> View
                         </Link>
                         {r.status === "issued" && Number(r.balance_due) > 0 && r.customer_id ? (
                           <button
                             type="button"
-                            className="btn-primary btn-sm"
+                            className="btn-primary btn-xs"
                             onClick={() => {
                               setPayTarget(r);
                               setPayAmount(String(Number(r.balance_due).toFixed(2)));
                               setPayMethod("cash");
                               setPayNotes("");
                             }}
+                            title="Receive Payment"
                           >
-                            Receive Payment
+                            Pay
                           </button>
                         ) : null}
                         {r.status === "issued" ? (
                           <button
                             type="button"
-                            className="btn-outline btn-sm"
+                            className="btn-outline btn-xs"
                             onClick={() => void openReturnModal(r.id)}
+                            title="Sales Return"
                           >
                             <RotateCcw className="h-3.5 w-3.5" /> Return
                           </button>
@@ -674,8 +797,8 @@ export function BillHistoryTab({
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
+          </div>
+        )}
       </section>
 
       <Modal
@@ -806,6 +929,6 @@ export function BillHistoryTab({
           </div>
         </div>
       </Modal>
-    </>
+    </div>
   );
 }
