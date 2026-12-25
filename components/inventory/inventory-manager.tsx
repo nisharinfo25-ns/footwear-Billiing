@@ -16,7 +16,6 @@ import {
 import { Modal } from "@/components/ui/modal";
 import { Badge, EmptyState, Spinner } from "@/components/ui";
 import { toast } from "@/components/ui/toast";
-import { FOOTWEAR_CATEGORIES } from "@/lib/constants";
 import { formatDate, todayIST } from "@/lib/dates";
 import { inr, num } from "@/lib/money";
 import { downloadPdf } from "@/lib/pdf";
@@ -108,25 +107,57 @@ export function InventoryManager({
   const [newProd, setNewProd] = useState({
     articleNumber: "",
     name: "",
-    category: "Men",
-    colour: "Black",
-    sizeRange: "7*10",
-    hsnCode: "6402",
+    colour: "",
+    sizeRange: "",
+    hsnCode: "",
     purchaseRate: "",
     wholesaleRate: "",
-    openingStock: "0",
+    openingStock: "",
   });
 
+  function openAddProductModal() {
+    setNewProd({
+      articleNumber: "",
+      name: "",
+      colour: "",
+      sizeRange: "",
+      hsnCode: "",
+      purchaseRate: "",
+      wholesaleRate: "",
+      openingStock: "",
+    });
+    setProdModalOpen(true);
+  }
+
+  const parsedNewProdRange = useMemo(() => parseFootwearSizeRange(newProd.sizeRange), [newProd.sizeRange]);
+  const isNewProdValid =
+    newProd.articleNumber.trim().length > 0 &&
+    newProd.name.trim().length > 0 &&
+    newProd.colour.trim().length > 0 &&
+    !parsedNewProdRange.error &&
+    parsedNewProdRange.sizes.length > 0 &&
+    newProd.hsnCode.trim().length >= 4 &&
+    newProd.purchaseRate.trim() !== "" &&
+    Number(newProd.purchaseRate) >= 0 &&
+    newProd.wholesaleRate.trim() !== "" &&
+    Number(newProd.wholesaleRate) > 0;
+
   async function saveNewProduct() {
-    if (!newProd.articleNumber.trim() || !newProd.name.trim()) {
-      toast("Article number and product name are required.", "error");
+    if (!isNewProdValid) {
+      toast("Enter Article Number, Product Name, Colour, Size Series, HSN Code, Purchase Rate and Selling Price.", "error");
       return;
     }
-    const { sizes, error } = parseFootwearSizeRange(newProd.sizeRange);
-    if (error || sizes.length === 0) {
-      toast(error || "Enter a valid size series (e.g. 7*10).", "error");
+    const dupExists = variants.some(
+      (v) =>
+        v.article_number.trim().toLowerCase() === newProd.articleNumber.trim().toLowerCase() &&
+        (v.colour || "").trim().toLowerCase() === newProd.colour.trim().toLowerCase() &&
+        (v.size_series || v.size_range || "").trim().toLowerCase() === newProd.sizeRange.trim().toLowerCase(),
+    );
+    if (dupExists) {
+      toast("This catalogue already exists. Use Add Stock to update its stock.", "error");
       return;
     }
+    const { sizes } = parsedNewProdRange;
     setBusy(true);
     try {
       const res = await fetch("/api/products", {
@@ -135,10 +166,10 @@ export function InventoryManager({
         body: JSON.stringify({
           articleNumber: newProd.articleNumber.trim(),
           name: newProd.name.trim(),
-          category: newProd.category,
-          colour: newProd.colour.trim() || "Black",
+          category: "",
+          colour: newProd.colour.trim(),
           sizeRange: newProd.sizeRange.trim(),
-          hsnCode: newProd.hsnCode.trim() || "6402",
+          hsnCode: newProd.hsnCode.trim(),
           purchaseRate: Number(newProd.purchaseRate) || 0,
           wholesaleRate: Number(newProd.wholesaleRate) || 0,
           mrp: 0,
@@ -147,8 +178,8 @@ export function InventoryManager({
           active: true,
           variants: sizes.map((sz) => ({
             size: sz,
-            colour: newProd.colour.trim() || "Black",
-            sku: `${newProd.articleNumber.trim()}-${(newProd.colour.trim() || "STD").slice(0, 3).toUpperCase()}-${newProd.sizeRange.trim()}-${sz}`,
+            colour: newProd.colour.trim(),
+            sku: `${newProd.articleNumber.trim()}-${newProd.colour.trim().slice(0, 3).toUpperCase()}-${newProd.sizeRange.trim()}-${sz}`,
             purchaseRate: Number(newProd.purchaseRate) || 0,
             wholesaleRate: Number(newProd.wholesaleRate) || 0,
             openingStock: Number(newProd.openingStock) || 0,
@@ -163,13 +194,12 @@ export function InventoryManager({
       setNewProd({
         articleNumber: "",
         name: "",
-        category: "Men",
-        colour: "Black",
-        sizeRange: "7*10",
-        hsnCode: "6402",
+        colour: "",
+        sizeRange: "",
+        hsnCode: "",
         purchaseRate: "",
         wholesaleRate: "",
-        openingStock: "0",
+        openingStock: "",
       });
       router.refresh();
     } catch (err) {
@@ -378,7 +408,7 @@ export function InventoryManager({
           <button
             type="button"
             className="btn-outline btn-sm"
-            onClick={() => setProdModalOpen(true)}
+            onClick={openAddProductModal}
           >
             <Plus className="h-3.5 w-3.5" /> Add Product
           </button>
@@ -486,7 +516,7 @@ export function InventoryManager({
                             <td className="text-[12px]">{g.category || "-"}</td>
                             <td className="text-[12px]">{g.colours.join(", ")}</td>
                             <td className="text-[12px]">{g.sizeRange}</td>
-                            <td className="text-right font-bold">{g.totalPairs.toLocaleString("en-IN")}</td>
+                            <td className={`text-right font-bold ${g.totalPairs < 0 ? "text-red-700" : ""}`}>{g.totalPairs.toLocaleString("en-IN")}</td>
                             <td className="text-right">{inr(g.purchaseRate, 0)}</td>
                             <td className="text-right">{inr(g.salesRate, 0)}</td>
                             <td><Badge tone={statusTone}>{statusLabel}</Badge></td>
@@ -505,7 +535,7 @@ export function InventoryManager({
                                       <div className="flex flex-wrap gap-2">
                                         {c.variants.map((v) => (
                                           <div key={v.id} className="flex items-center gap-2 rounded border border-ink-200 px-2.5 py-1 text-[11.5px]">
-                                            <span>Size <strong>{v.size || "-"}</strong>: <strong>{num(v.stock_quantity)}</strong></span>
+                                            <span>Size <strong>{v.size || "-"}</strong>: <strong className={num(v.stock_quantity) < 0 ? "text-red-700" : ""}>{num(v.stock_quantity)}</strong></span>
                                             {isAdmin ? (
                                               <button
                                                 type="button"
@@ -623,8 +653,8 @@ export function InventoryManager({
         footer={
           <>
             <button type="button" className="btn-outline btn-sm" onClick={() => setProdModalOpen(false)}>Cancel</button>
-            <button type="button" className="btn-primary btn-sm" onClick={() => void saveNewProduct()} disabled={busy}>
-              {busy ? <Spinner /> : null} Save Product
+            <button type="button" className="btn-primary btn-sm" onClick={() => void saveNewProduct()} disabled={busy || !isNewProdValid}>
+              {busy ? <Spinner /> : null} Create Product
             </button>
           </>
         }
@@ -634,7 +664,7 @@ export function InventoryManager({
             <label className="label">Article Number *</label>
             <input
               className="input uppercase"
-              placeholder="e.g. 0000 or 1221"
+              placeholder="e.g. 0000 or 1001"
               value={newProd.articleNumber}
               onChange={(e) => {
                 const art = e.target.value.toUpperCase();
@@ -643,7 +673,6 @@ export function InventoryManager({
                   ...p,
                   articleNumber: art,
                   name: existing ? existing.name : p.name,
-                  hsnCode: existing?.hsn_code || p.hsnCode,
                 }));
               }}
             />
@@ -658,34 +687,28 @@ export function InventoryManager({
             />
           </div>
           <div>
-            <label className="label">Category</label>
-            <select className="select" value={newProd.category} onChange={(e) => setNewProd({ ...newProd, category: e.target.value })}>
-              {FOOTWEAR_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-          </div>
-          <div>
             <label className="label">Colour *</label>
-            <input className="input" value={newProd.colour} onChange={(e) => setNewProd({ ...newProd, colour: e.target.value })} />
+            <input className="input" placeholder="e.g. Black" value={newProd.colour} onChange={(e) => setNewProd({ ...newProd, colour: e.target.value })} />
           </div>
           <div>
             <label className="label">Size Series (e.g. 7*10) *</label>
-            <input className="input" value={newProd.sizeRange} onChange={(e) => setNewProd({ ...newProd, sizeRange: e.target.value })} />
+            <input className="input" placeholder="e.g. 7*10" value={newProd.sizeRange} onChange={(e) => setNewProd({ ...newProd, sizeRange: e.target.value })} />
           </div>
           <div>
             <label className="label">HSN Code *</label>
-            <input className="input" value={newProd.hsnCode} onChange={(e) => setNewProd({ ...newProd, hsnCode: e.target.value })} />
+            <input className="input" placeholder="e.g. 6402" value={newProd.hsnCode} onChange={(e) => setNewProd({ ...newProd, hsnCode: e.target.value })} />
           </div>
           <div>
-            <label className="label">Purchase Rate (₹)</label>
-            <input type="number" min="0" step="0.01" className="input" value={newProd.purchaseRate} onChange={(e) => setNewProd({ ...newProd, purchaseRate: e.target.value })} />
+            <label className="label">Purchase Rate (₹) *</label>
+            <input type="number" min="0" step="0.01" className="input" placeholder="0.00" value={newProd.purchaseRate} onChange={(e) => setNewProd({ ...newProd, purchaseRate: e.target.value })} />
           </div>
           <div>
-            <label className="label">Selling Price (₹)</label>
-            <input type="number" min="0" step="0.01" className="input" value={newProd.wholesaleRate} onChange={(e) => setNewProd({ ...newProd, wholesaleRate: e.target.value })} />
+            <label className="label">Selling Price (₹) *</label>
+            <input type="number" min="0" step="0.01" className="input" placeholder="0.00" value={newProd.wholesaleRate} onChange={(e) => setNewProd({ ...newProd, wholesaleRate: e.target.value })} />
           </div>
           <div>
-            <label className="label">Opening Stock / Size</label>
-            <input type="number" min="0" className="input" value={newProd.openingStock} onChange={(e) => setNewProd({ ...newProd, openingStock: e.target.value })} />
+            <label className="label">Opening Stock / Size (Opt)</label>
+            <input type="number" min="0" className="input" placeholder="0" value={newProd.openingStock} onChange={(e) => setNewProd({ ...newProd, openingStock: e.target.value })} />
           </div>
         </div>
       </Modal>

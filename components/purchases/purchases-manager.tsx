@@ -937,10 +937,6 @@ export function PurchasesManager({
                       if (matched) {
                         setSelectedProductId(matched.productId);
                         setSelectedProductName(matched.name);
-                        if (!selectedColour.trim()) setSelectedColour(matched.colour);
-                        if (matched.hsn) setSelectedHsn(matched.hsn);
-                        if (!selectedMrp) setSelectedMrp(matched.mrp);
-                        if (!selectedSalesRate && Number(matched.salesRate) > 0) setSelectedSalesRate(matched.salesRate);
                       } else {
                         setSelectedProductId(null);
                       }
@@ -984,7 +980,24 @@ export function PurchasesManager({
                 <div><label className="label">HSN Code</label><input className="input" placeholder="6402" value={selectedHsn} onChange={(e) => setSelectedHsn(e.target.value)} /></div>
                 <div><label className="label">Pur. Rate *</label><input type="number" min="0" step="0.01" className="input" value={selectedPurRate} onChange={(e) => setSelectedPurRate(e.target.value)} /></div>
                 <div><label className="label">Selling Price *</label><input type="number" min="0" step="0.01" className="input" placeholder="e.g. 250" value={selectedSalesRate} onChange={(e) => setSelectedSalesRate(e.target.value)} /></div>
-                <div><label className="label">Disc %</label><input type="number" min="0" max="100" step="0.01" className="input" value={selectedDisc} onChange={(e) => setSelectedDisc(e.target.value)} /></div>
+                <div>
+                  <label className="label">Disc %</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    className="input"
+                    value={selectedDisc}
+                    onChange={(e) => setSelectedDisc(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addSizeGroupToPurchase();
+                      }
+                    }}
+                  />
+                </div>
               </div>
 
               {sizeQuantities.length > 0 ? (

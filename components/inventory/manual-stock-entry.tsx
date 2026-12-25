@@ -103,7 +103,8 @@ export function ManualStockEntryWorkspace({
   const [selectedPurRate, setSelectedPurRate] = useState("0");
   const [selectedSalesRate, setSelectedSalesRate] = useState("0");
   const [selectedMrp, setSelectedMrp] = useState("0");
-  const [sizeQuantities, setSizeQuantities] = useState<Array<{ size: string; variantId: string | null; qty: string }>>([]);
+  const [sizeQuantities, setSizeQuantities] = useState<Array<{ size: string; variantId: string | null; currentStock: number; qty: string }>>([]);
+  const [searchIdx, setSearchIdx] = useState(0);
 
   // Quick New Product Modal inside Manual Stock Entry
   const [quickProdOpen, setQuickProdOpen] = useState(false);
@@ -136,28 +137,36 @@ export function ManualStockEntryWorkspace({
         brand: string;
         category: string;
         colour: string;
+        sizeSeries: string;
         purRate: string;
         salesRate: string;
+        totalStock: number;
         variants: InventoryVariant[];
       }
     >();
     for (const v of variants) {
-      const key = `${v.product_id}-${(v.colour || "").toLowerCase()}`;
+      const seriesLbl = (v.size_series || v.size_range || "").trim();
+      const key = `${v.product_id}::${(v.colour || "").toLowerCase()}::${seriesLbl.toLowerCase()}`;
       const cur = map.get(key) ?? {
         productId: v.product_id,
         articleNumber: v.article_number,
         name: v.name,
         brand: v.brand || "",
-        category: v.category || "Men",
+        category: v.category || "",
         colour: v.colour || "",
+        sizeSeries: seriesLbl,
         purRate: String(v.purchase_rate ?? 0),
         salesRate: String(v.wholesale_rate ?? 0),
+        totalStock: 0,
         variants: [],
       };
+      cur.totalStock += num(v.stock_quantity);
       cur.variants.push(v);
       map.set(key, cur);
     }
-    return Array.from(map.values());
+    return Array.from(map.values()).sort(
+      (a, b) => a.articleNumber.localeCompare(b.articleNumber) || a.sizeSeries.localeCompare(b.sizeSeries),
+    );
   }, [variants]);
 
   const matchingGroups = useMemo(() => {
@@ -169,9 +178,10 @@ export function ManualStockEntryWorkspace({
           g.articleNumber.toLowerCase().includes(term) ||
           g.name.toLowerCase().includes(term) ||
           g.colour.toLowerCase().includes(term) ||
+          g.sizeSeries.toLowerCase().includes(term) ||
           g.variants.some((v) => (v.sku ?? "").toLowerCase().includes(term)),
       )
-      .slice(0, 12);
+      .slice(0, 20);
   }, [articleGroups, prodQuery]);
 
   function selectArticleGroup(g: (typeof articleGroups)[number]) {
@@ -179,14 +189,14 @@ export function ManualStockEntryWorkspace({
     setSelectedArticle(g.articleNumber);
     setSelectedProductName(g.name);
     setSelectedBrand(g.brand);
-    setSelectedCategory(g.category || "Men");
+    setSelectedCategory(g.category || "");
     setSelectedColour(g.colour);
     setSelectedPurRate(g.purRate);
     setSelectedSalesRate(g.salesRate);
     const sizes = g.variants
-      .map((v) => ({ size: v.size || "-", variantId: v.id, qty: "" }))
+      .map((v) => ({ size: v.size || "-", variantId: v.id, currentStock: num(v.stock_quantity), qty: "0" }))
       .sort((a, b) => a.size.localeCompare(b.size, undefined, { numeric: true }));
-    setSelectedSizeRange(sizes.map((s) => s.size).join(","));
+    setSelectedSizeRange(g.sizeSeries || sizes.map((s) => s.size).join(","));
     setSizeQuantities(sizes);
     setProdQuery("");
   }
@@ -198,15 +208,17 @@ export function ManualStockEntryWorkspace({
       return;
     }
     if (!sizes.length) return;
+    const seriesNorm = raw.trim().toLowerCase();
     setSizeQuantities(
       sizes.map((s) => {
         const match = variants.find(
           (v) =>
             v.article_number.toLowerCase() === selectedArticle.toLowerCase() &&
             (v.colour || "").toLowerCase() === selectedColour.toLowerCase() &&
+            (v.size_series || v.size_range || "").trim().toLowerCase() === seriesNorm &&
             (v.size || "").toLowerCase() === s.toLowerCase(),
         );
-        return { size: s, variantId: match?.id ?? null, qty: "" };
+        return { size: s, variantId: match?.id ?? null, currentStock: num(match?.stock_quantity ?? 0), qty: "0" };
       }),
     );
   }
@@ -308,7 +320,7 @@ export function ManualStockEntryWorkspace({
       setSizeQuantities(
         sizes.map((s) => {
           const m = createdVars.find((v: any) => v.size.toLowerCase() === s.toLowerCase());
-          return { size: s, variantId: m?.variant_id ?? null, qty: "" };
+          return { size: s, variantId: m?.variant_id ?? null, currentStock: 0, qty: "0" };
         }),
       );
       setQuickProdOpen(false);
@@ -540,23 +552,44 @@ export function ManualStockEntryWorkspace({
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gold-700" />
                 <input
                   className="input h-10 pl-9"
-                  placeholder="Search article number, product name, SKU, or colour..."
+                  placeholder="Search article number, product name, colour, or size series..."
                   value={prodQuery}
-                  onChange={(e) => setProdQuery(e.target.value)}
+                  onChange={(e) => {
+                    setProdQuery(e.target.value);
+                    setSearchIdx(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setSearchIdx((i) => Math.min(i + 1, Math.max(matchingGroups.length - 1, 0)));
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setSearchIdx((i) => Math.max(i - 1, 0));
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      const pick = matchingGroups[searchIdx];
+                      if (pick) selectArticleGroup(pick);
+                    }
+                  }}
                 />
                 {matchingGroups.length > 0 ? (
                   <div className="absolute left-0 right-0 z-20 mt-1 max-h-60 overflow-y-auto rounded-md border border-ink-200 bg-white shadow-xl">
-                    {matchingGroups.map((g) => (
+                    {matchingGroups.map((g, idx) => (
                       <button
-                        key={`${g.productId}-${g.colour}`}
+                        key={`${g.productId}-${g.colour}-${g.sizeSeries}`}
                         type="button"
-                        className="flex w-full items-center justify-between border-b border-ink-100 px-3 py-2 text-left text-[12.5px] hover:bg-gold-50"
+                        className={`flex w-full items-center justify-between border-b border-ink-100 px-3 py-2 text-left text-[12.5px] ${
+                          idx === searchIdx ? "bg-gold-50" : "hover:bg-ink-50"
+                        }`}
+                        onMouseEnter={() => setSearchIdx(idx)}
                         onClick={() => selectArticleGroup(g)}
                       >
                         <span className="font-semibold text-ink-900">
-                          {g.articleNumber} · {g.name} ({g.colour || "Default"})
+                          {g.articleNumber} – {g.name} – {g.colour || "Default"} – {g.sizeSeries || "-"}
                         </span>
-                        <span className="text-[11px] text-ink-400">{g.variants.length} sizes</span>
+                        <span className={`text-[11px] font-semibold ${g.totalStock < 0 ? "text-red-600" : "text-ink-500"}`}>
+                          Stock: {g.totalStock} pairs
+                        </span>
                       </button>
                     ))}
                   </div>
@@ -620,23 +653,33 @@ export function ManualStockEntryWorkspace({
                     </div>
                   </div>
                   <div className="flex flex-wrap items-end gap-2">
-                    {sizeQuantities.map((sq, idx) => (
-                      <div key={sq.size} className="w-20">
-                        <label className="label text-center">Size {sq.size}</label>
-                        <input
-                          type="number"
-                          min="0"
-                          className="input h-8 bg-white text-center"
-                          placeholder="0"
-                          value={sq.qty}
-                          onChange={(e) =>
-                            setSizeQuantities((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, qty: e.target.value } : x)),
-                            )
-                          }
-                        />
-                      </div>
-                    ))}
+                    {sizeQuantities.map((sq, idx) => {
+                      const addVal = Math.max(0, Number(sq.qty) || 0);
+                      const updated = sq.currentStock + addVal;
+                      return (
+                        <div key={sq.size} className="w-28 rounded border border-ink-200 bg-white p-1.5 text-center">
+                          <div className="text-[11px] font-bold text-ink-800">Size {sq.size}</div>
+                          <div className={`text-[10px] ${sq.currentStock < 0 ? "font-semibold text-red-600" : "text-ink-400"}`}>
+                            Curr: {sq.currentStock}
+                          </div>
+                          <input
+                            type="number"
+                            min="0"
+                            className="input mt-1 h-7 bg-white text-center text-[12px]"
+                            placeholder="0"
+                            value={sq.qty}
+                            onChange={(e) =>
+                              setSizeQuantities((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, qty: e.target.value } : x)),
+                              )
+                            }
+                          />
+                          <div className="mt-0.5 text-[10px] font-semibold text-emerald-700">
+                            New: {updated}
+                          </div>
+                        </div>
+                      );
+                    })}
                     <button type="button" className="btn-primary btn-sm ml-auto" onClick={addGroupToEntry}>
                       <Plus className="h-3.5 w-3.5" /> Add to Entry
                     </button>

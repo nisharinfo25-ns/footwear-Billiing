@@ -622,14 +622,7 @@ export function BillingWorkspace({
           if (qNum <= 0) continue;
           if (!sq.variantId) {
             toast(
-              `${line.article} Size ${sq.size} has no inventory variant mapped. Add stock via Purchase or Manual Stock Entry first.`,
-              "error",
-            );
-            return;
-          }
-          if (qNum > sq.stock) {
-            toast(
-              `Insufficient stock for ${line.article} Size ${sq.size} (Available: ${sq.stock}, Entered: ${qNum}).`,
+              `${line.article} Size ${sq.size} has no inventory variant mapped. Register or purchase this size first.`,
               "error",
             );
             return;
