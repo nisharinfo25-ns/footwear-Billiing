@@ -11,6 +11,7 @@ import {
 } from "@/components/reports/reports-workspace";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { fetchDetailedReportDatasets } from "@/lib/reports-data";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Reports" };
@@ -70,8 +71,17 @@ export default async function ReportsPage({
     movements: [],
   };
 
+  let detailedReports: Awaited<ReturnType<typeof fetchDetailedReportDatasets>> = {
+    salesLines: [],
+    purchaseLines: [],
+    stockCatalogues: [],
+    stockMovements: [],
+    warnings: [],
+  };
+
   if (isSupabaseConfigured()) {
     const supabase = await createSupabaseServerClient();
+    detailedReports = await fetchDetailedReportDatasets(supabase, companyId);
     const pFrom = from || "2000-01-01";
     const pTo = to || "2099-12-31";
     const threshold = Number(session.settings.low_stock_threshold ?? 6) || 6;
@@ -99,7 +109,7 @@ export default async function ReportsPage({
         try {
           let req = supabase
             .from("purchases")
-            .select("net_amount, balance_due")
+            .select("grand_total, balance_due")
             .eq("company_id", companyId)
             .neq("status", "cancelled")
             .limit(5000);
@@ -475,7 +485,17 @@ export default async function ReportsPage({
         gstin: session.settings.gstin,
         city: session.settings.city,
         state: session.settings.state,
+        logoUrl: session.settings.logo_url,
+        addressLine1: session.settings.address_line1,
+        addressLine2: session.settings.address_line2,
+        phone: session.settings.phone,
+        email: session.settings.email,
       }}
+      salesLines={detailedReports.salesLines}
+      purchaseLines={detailedReports.purchaseLines}
+      stockCatalogues={detailedReports.stockCatalogues}
+      stockMovements={detailedReports.stockMovements}
+      dataWarnings={detailedReports.warnings}
     />
   );
 }
