@@ -23,6 +23,14 @@ export function PrintToolbar({
   children?: React.ReactNode;
 }) {
   const [downloading, setDownloading] = useState(false);
+  const [paperSize, setPaperSize] = useState<"A4" | "A5">("A4");
+
+  useEffect(() => {
+    const el = document.getElementById(documentId)?.querySelector(".a4-sheet");
+    if (!el) return;
+    if (paperSize === "A5") el.classList.add("a5-sheet");
+    else el.classList.remove("a5-sheet");
+  }, [documentId, paperSize]);
 
   useEffect(() => {
     if (!autoPrint) return;
@@ -50,6 +58,22 @@ export function PrintToolbar({
         {children}
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-md border border-ink-200 bg-white p-0.5 text-[11px] font-semibold">
+          <button
+            type="button"
+            onClick={() => setPaperSize("A4")}
+            className={`rounded px-2 py-1 ${paperSize === "A4" ? "bg-[#081A38] text-white" : "text-ink-600 hover:bg-ink-50"}`}
+          >
+            A4
+          </button>
+          <button
+            type="button"
+            onClick={() => setPaperSize("A5")}
+            className={`rounded px-2 py-1 ${paperSize === "A5" ? "bg-[#081A38] text-white" : "text-ink-600 hover:bg-ink-50"}`}
+          >
+            A5
+          </button>
+        </div>
         <button type="button" onClick={() => window.print()} className="btn-dark btn-sm">
           <Printer className="h-3.5 w-3.5" /> Print
         </button>

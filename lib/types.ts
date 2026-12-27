@@ -168,6 +168,11 @@ export type InvoiceItem = {
   igst_amount: number | string;
   gst_amount: number | string;
   line_total: number | string;
+  size_allocations?: Array<{
+    variantId?: string | null;
+    size: string;
+    quantity: number | string;
+  }>;
 };
 
 export type Invoice = {

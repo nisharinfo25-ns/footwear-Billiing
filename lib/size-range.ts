@@ -10,7 +10,7 @@ export function parseFootwearSizeRange(raw: string): { sizes: string[]; error: s
   const input = (raw || "").trim();
   if (!input) return { sizes: [], error: null };
 
-  const rangeMatch = input.match(/^(\d+)\s*[*xX-]\s*(\d+)$/);
+  const rangeMatch = input.match(/^(\d+)\s*[*xX-]+\s*(\d+)$/);
   if (rangeMatch) {
     const start = Number(rangeMatch[1]);
     const end = Number(rangeMatch[2]);

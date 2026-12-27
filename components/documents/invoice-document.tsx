@@ -80,15 +80,54 @@ function money(value: InvoiceItem["line_total"], decimals = 2) {
   return plainINR(value, decimals);
 }
 
+function formatSignedMoney(value: InvoiceItem["line_total"]) {
+  const n = Number(value ?? 0);
+  if (n > 0) return `+${plainINR(n, 2)}`;
+  if (n < 0) return `-${plainINR(Math.abs(n), 2)}`;
+  return plainINR(0, 2);
+}
+
+function formatSalesBillProductName(item: InvoiceItem) {
+  const desc = (item.description || "").trim();
+  const colour = (item.colour || "").trim();
+  const art = (item.article_number || "").trim();
+  const nameWithColour =
+    colour && colour.toLowerCase() !== "default" && !desc.toLowerCase().includes(colour.toLowerCase())
+      ? `${desc} ${colour}`
+      : desc;
+  return art ? `${nameWithColour} / ${art}` : nameWithColour;
+}
+
+function formatSalesBillSizes(item: InvoiceItem) {
+  const allocs = Array.isArray(item.size_allocations)
+    ? item.size_allocations
+        .filter((sa) => Number(sa.quantity) > 0)
+        .sort((a, b) => String(a.size).localeCompare(String(b.size), undefined, { numeric: true }))
+    : [];
+  if (allocs.length > 0) {
+    return allocs.map((sa) => `${sa.size}×${qty(sa.quantity)}`).join(", ");
+  }
+  return item.size || "-";
+}
+
+function formatDiscPercent(value: InvoiceItem["discount_percent"]) {
+  const n = Number(value ?? 0);
+  if (!Number.isFinite(n) || n <= 0) return "0%";
+  return `${Number.isInteger(n) ? n.toFixed(0) : n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}%`;
+}
+
 export function InvoiceDocument({
   invoice,
   company,
+  paperSize,
 }: {
   invoice: Invoice;
   company: DocumentCompany;
+  paperSize?: "A4" | "A5";
 }) {
   const items = invoice.items ?? [];
   const prefs = company.print_preferences ?? {};
+  const effectivePaper = paperSize ?? (prefs.paper_size === "A5" ? "A5" : "A4");
   const showLogo = prefs.show_logo !== false;
   const showBank = prefs.show_bank !== false;
   const showSignature = prefs.show_signature !== false;
@@ -97,21 +136,24 @@ export function InvoiceDocument({
   const transport = (invoice.transport ?? {}) as Record<string, any>;
   const isInter = invoice.supply_type === "inter";
   const cancelled = invoice.status === "cancelled";
-  const isDemoUnconfigured = !cancelled && (!company.gstin || company.name === "Not configured");
+  const isQuotation = invoice.status === "draft";
+  const isSimpleBill =
+    isQuotation ||
+    (invoice as any).bill_type === "sales_bill" ||
+    (invoice.document_type !== "tax_invoice" && Number(invoice.gst_total ?? 0) === 0);
+  const isDemoUnconfigured = !cancelled && !isSimpleBill && (!company.gstin || company.name === "Not configured");
   const words = invoice.amount_in_words || numberToIndianWords(invoice.grand_total);
   const totalPairs = items.reduce((sum, item) => sum.plus(d(item.base_quantity || item.quantity)), d(0));
-  const isQuotation = invoice.status === "draft";
-  const isSimpleBill = ((invoice as any).bill_type === "sales_bill" && Number(invoice.gst_total ?? 0) === 0) || isQuotation;
 
   const colWidths = isSimpleBill
-    ? ["4.5%", "12%", "22%", "10%", "10.5%", "9%", "8%", "8%", "6%", "10%"]
+    ? ["6%", "25%", "24%", "10%", "12%", "8%", "15%"]
     : isInter
       ? ["3.5%", "14%", "18%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "9.5%", "13.5%"]
       : ["3.5%", "14%", "17.5%", "6%", "5%", "6%", "6.5%", "5%", "5.5%", "7.5%", "4.5%", "7%", "4.5%", "7.5%"];
   const fillerHeightMm = items.length > 0 && items.length < 12 ? Math.max(6, (12 - items.length) * 3.4) : 0;
 
   return (
-    <div className="a4-sheet relative">
+    <div className={`a4-sheet relative${effectivePaper === "A5" ? " a5-sheet" : ""}`}>
       {cancelled ? (
         <div className="eway-watermark">
           <span style={{ color: "rgba(120,0,0,0.13)", borderColor: "rgba(120,0,0,0.14)" }}>CANCELLED</span>
@@ -156,11 +198,11 @@ export function InvoiceDocument({
             </div>
             <div className="inv-doc-meta">
               <div>
-                <span>{isQuotation ? "Quotation No:" : isSimpleBill ? "Bill No:" : "Invoice No:"}</span>{" "}
+                <span>{isQuotation ? "Quotation No." : isSimpleBill ? "Bill No." : "Invoice No:"}</span>{" "}
                 <strong>{invoice.invoice_number ?? `QT-${invoice.id.slice(0, 6).toUpperCase()}`}</strong>
               </div>
               <div>
-                <span>Date:</span> <strong>{formatDate(invoice.invoice_date)}</strong>
+                <span>Date</span> <strong>{formatDate(invoice.invoice_date)}</strong>
               </div>
               {!isSimpleBill ? (
                 <div className="inv-copy-tag">Original for Recipient</div>
@@ -172,24 +214,55 @@ export function InvoiceDocument({
         {/* Receiver & Consignee */}
         <div className="inv-parties">
           <div className="inv-party">
-            <div className="party-head">{isSimpleBill ? "Customer Details" : "Details of Receiver | Billed To"}</div>
+            <div className="party-head">{isSimpleBill ? "DETAILS OF RECEIVER / BILLED TO" : "Details of Receiver | Billed To"}</div>
             <div className="party-name">{invoice.customer_name}</div>
             {invoice.billing_address ? <div className="party-line">{invoice.billing_address}</div> : null}
-            {!isSimpleBill ? (
+            {isSimpleBill ? (
+              <>
+                {[invoice.billing_state, invoice.billing_pin_code].filter(Boolean).length > 0 ? (
+                  <div className="party-line">
+                    {[invoice.billing_state, invoice.billing_pin_code].filter(Boolean).join(" - ")}
+                  </div>
+                ) : null}
+                {invoice.customer_phone ? <div className="party-line">Mobile: {invoice.customer_phone}</div> : null}
+              </>
+            ) : (
               <>
                 <div className="party-line">
                   {[invoice.billing_state, invoice.billing_pin_code].filter(Boolean).join(" - ") || "-"}
                   {invoice.billing_state_code ? ` (State Code: ${invoice.billing_state_code})` : ""}
                 </div>
                 <div className="party-line party-gstin">GSTIN/UIN: {invoice.customer_gstin || "Unregistered"}</div>
+                {invoice.customer_phone ? <div className="party-line">Ph: {invoice.customer_phone}</div> : null}
               </>
-            ) : null}
-            {invoice.customer_phone ? <div className="party-line">Ph: {invoice.customer_phone}</div> : null}
+            )}
           </div>
           <div className="inv-party">
-            <div className="party-head">{isSimpleBill ? "Transport & Delivery" : "Details of Consignee | Delivered To"}</div>
-            <div className="party-name">{invoice.customer_name}</div>
-            {!isSimpleBill ? (
+            <div className="party-head">{isSimpleBill ? "DETAILS OF CONSIGNEE / DELIVERED TO" : "Details of Consignee | Delivered To"}</div>
+            <div className="party-name">{(isSimpleBill && transport.consignee_name) || invoice.customer_name}</div>
+            {isSimpleBill ? (
+              <>
+                {invoice.shipping_address || invoice.billing_address ? (
+                  <div className="party-line">{invoice.shipping_address || invoice.billing_address}</div>
+                ) : null}
+                {[invoice.shipping_state || invoice.billing_state, invoice.shipping_pin_code || invoice.billing_pin_code]
+                  .filter(Boolean).length > 0 ? (
+                  <div className="party-line">
+                    {[invoice.shipping_state || invoice.billing_state, invoice.shipping_pin_code || invoice.billing_pin_code]
+                      .filter(Boolean)
+                      .join(" - ")}
+                  </div>
+                ) : null}
+                <div className="party-line">
+                  <strong>Transport Name:</strong> {transport.transporter_name || "Pending"}
+                </div>
+                {showTransport && transport.vehicle_number ? (
+                  <div className="party-line">
+                    <strong>Vehicle Number:</strong> {transport.vehicle_number}
+                  </div>
+                ) : null}
+              </>
+            ) : (
               <>
                 <div className="party-line">{invoice.shipping_address || invoice.billing_address || "-"}</div>
                 <div className="party-line">
@@ -197,15 +270,15 @@ export function InvoiceDocument({
                   {invoice.shipping_state_code ? ` (State Code: ${invoice.shipping_state_code})` : ""}
                 </div>
                 <div className="party-line party-gstin">GSTIN/UIN: {invoice.customer_gstin || "Unregistered"}</div>
+                <div className="party-line">
+                  <strong>Transport:</strong> {transport.transporter_name || "Pending"}
+                  {showTransport && transport.vehicle_number ? `  |  Veh: ${transport.vehicle_number}` : ""}
+                  {invoice.place_of_supply_code
+                    ? `  |  Place of Supply: ${stateName(invoice.place_of_supply_code) || invoice.place_of_supply || "-"} (${invoice.place_of_supply_code})`
+                    : ""}
+                </div>
               </>
-            ) : null}
-            <div className="party-line">
-              <strong>Transport:</strong> {transport.transporter_name || "Pending"}
-              {showTransport && transport.vehicle_number ? `  |  Veh: ${transport.vehicle_number}` : ""}
-              {!isSimpleBill && invoice.place_of_supply_code
-                ? `  |  Place of Supply: ${stateName(invoice.place_of_supply_code) || invoice.place_of_supply || "-"} (${invoice.place_of_supply_code})`
-                : ""}
-            </div>
+            )}
           </div>
         </div>
 
@@ -219,16 +292,13 @@ export function InvoiceDocument({
           <thead>
             {isSimpleBill ? (
               <tr>
-                <th className="ctr">No.</th>
-                <th>ARTICLE NO</th>
-                <th>PRODUCT NAME</th>
-                <th>COLOUR</th>
-                <th>SIZE SERIES</th>
-                <th className="ctr">HSN CODE</th>
-                <th className="num">QTY</th>
-                <th className="num">RATE</th>
-                <th className="num">DIS%</th>
-                <th className="num">AMOUNT</th>
+                <th className="ctr">S.No</th>
+                <th>Product Name / Art.No</th>
+                <th>Size</th>
+                <th className="num">Total Qty</th>
+                <th className="num">Sales Rate</th>
+                <th className="num">Disc</th>
+                <th className="num">Sub Total</th>
               </tr>
             ) : (
               <tr>
@@ -270,14 +340,13 @@ export function InvoiceDocument({
                     return (
                       <tr key={item.id ?? item.line_no}>
                         <td className="ctr">{item.line_no}</td>
-                        <td>{item.article_number || "-"}</td>
-                        <td>{item.description}</td>
-                        <td>{item.colour || "-"}</td>
-                        <td>{item.size || "-"}</td>
-                        <td className="ctr">{item.hsn_code || "-"}</td>
+                        <td>{formatSalesBillProductName(item)}</td>
+                        <td style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>
+                          {formatSalesBillSizes(item)}
+                        </td>
                         <td className="num">{qty(item.quantity)}</td>
                         <td className="num">{rate(item.rate)}</td>
-                        <td className="num">{Number(item.discount_percent) > 0 ? `${Number(item.discount_percent).toFixed(1)}%` : "-"}</td>
+                        <td className="num">{formatDiscPercent(item.discount_percent)}</td>
                         <td className="num">{money(item.line_total)}</td>
                       </tr>
                     );
@@ -322,16 +391,8 @@ export function InvoiceDocument({
               </>
             )}
           </tbody>
-          <tfoot>
-            {isSimpleBill ? (
-              <tr>
-                <td className="ctr" colSpan={6}>Total</td>
-                <td className="num">{qty(items.reduce((sum, item) => sum.plus(d(item.quantity)), d(0)).toFixed(2))}</td>
-                <td />
-                <td className="num">{money(invoice.discount_total)}</td>
-                <td className="num">{money(invoice.grand_total)}</td>
-              </tr>
-            ) : (
+          {!isSimpleBill ? (
+            <tfoot>
               <tr>
                 <td className="ctr" colSpan={4}>
                   Total
@@ -358,17 +419,19 @@ export function InvoiceDocument({
                   </>
                 )}
               </tr>
-            )}
-          </tfoot>
+            </tfoot>
+          ) : null}
         </table>
 
         <div className="inv-lower-clean">
           <div className="inv-lower-left-clean">
-            <div className="inv-summary-meta">
-              <span><strong>Total Pairs:</strong> {qty(totalPairs.toFixed(2))}</span>
-              <span><strong>Discount Amount:</strong> ₹ {money(invoice.discount_total)}</span>
-              <span><strong>Additional Discount Amount:</strong> ₹ 0.00</span>
-            </div>
+            {!isSimpleBill ? (
+              <div className="inv-summary-meta">
+                <span><strong>Total Pairs:</strong> {qty(totalPairs.toFixed(2))}</span>
+                <span><strong>Discount Amount:</strong> ₹ {money(invoice.discount_total)}</span>
+                <span><strong>Additional Discount Amount:</strong> ₹ 0.00</span>
+              </div>
+            ) : null}
             <div>
               <strong>Amount in Words:</strong>{" "}
               <span className="inv-words">{words}</span>
@@ -376,7 +439,7 @@ export function InvoiceDocument({
             {showBank ? (
               <div className="inv-bank-clean">
                 <div>
-                  <strong>Bank Account Name:</strong> {company.name}
+                  <strong>Account Name:</strong> {company.name}
                   {"  |  "}
                   <strong>Bank Name:</strong> {company.bank_name || "-"}
                 </div>
@@ -403,24 +466,27 @@ export function InvoiceDocument({
 
           <div className="inv-lower-right-clean">
             <div className="inv-summary-clean">
-              {isQuotation ? (
-                <div className="inv-summary-row grand">
-                  <span>Net Quotation Amount</span>
-                  <span className="val">₹ {money(invoice.grand_total)}</span>
-                </div>
-              ) : isSimpleBill ? (
+              {isSimpleBill ? (
                 <>
-                  <div className="inv-summary-row grand">
-                    <span>Net Bill Amount</span>
-                    <span className="val">₹ {money(invoice.grand_total)}</span>
+                  <div className="inv-summary-row">
+                    <span>Total Quantity</span>
+                    <span className="val">{qty(totalPairs.toFixed(2))} pairs</span>
                   </div>
                   <div className="inv-summary-row">
-                    <span>Amount Received</span>
-                    <span className="val">₹ {money(invoice.amount_received)}</span>
+                    <span>Total Amount</span>
+                    <span className="val">{money(invoice.subtotal)}</span>
                   </div>
                   <div className="inv-summary-row">
-                    <span>Outstanding Balance</span>
-                    <span className="val">₹ {money(invoice.balance_due)}</span>
+                    <span>Total Discount</span>
+                    <span className="val">{money(invoice.discount_total)}</span>
+                  </div>
+                  <div className="inv-summary-row">
+                    <span>Round Off</span>
+                    <span className="val">{formatSignedMoney(invoice.round_off)}</span>
+                  </div>
+                  <div className="inv-summary-row grand-sep">
+                    <span>{isQuotation ? "Quotation Total" : "Grand Total"}</span>
+                    <span className="val">{money(invoice.grand_total)}</span>
                   </div>
                 </>
               ) : (

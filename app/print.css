@@ -23,6 +23,27 @@
   position: relative;
 }
 
+.a4-sheet.a5-sheet {
+  width: 148mm;
+  min-height: 210mm;
+  padding: 6mm 6mm 5mm;
+  font-size: 7.2pt;
+}
+
+.a4-sheet.a5-sheet .inv-top-3col {
+  grid-template-columns: 16mm 1fr 36mm;
+  gap: 2mm;
+}
+
+.a4-sheet.a5-sheet .inv-company-center h1 {
+  font-size: 12.5pt;
+}
+
+.a4-sheet.a5-sheet .inv-lower-clean {
+  grid-template-columns: 1fr 54mm;
+  gap: 3mm;
+}
+
 .a4-sheet * {
   box-sizing: border-box;
 }
@@ -417,6 +438,14 @@
   margin-top: 0.8mm;
   padding-top: 0.8mm;
   font-size: 9pt;
+  font-weight: 700;
+}
+
+.inv-summary-row.grand-sep {
+  margin-top: 1mm;
+  padding-top: 1.1mm;
+  border-top: 0.6pt solid #000;
+  font-size: 9.5pt;
   font-weight: 700;
 }
 

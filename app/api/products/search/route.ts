@@ -122,11 +122,16 @@ function buildSeriesFromItems(
   }
 
   return Array.from(seriesMap.values()).map((sr) => {
-    const matchingVars = items.filter(
-      (v) =>
-        v.product_id === sr.product_id &&
-        (v.colour || "").trim().toLowerCase() === (sr.colour || "").trim().toLowerCase(),
-    );
+    const matchingVars = items.filter((v: any) => {
+      if (v.product_id !== sr.product_id || (v.colour || "").trim().toLowerCase() !== (sr.colour || "").trim().toLowerCase()) {
+        return false;
+      }
+      if (sr.series_id && v.series_id) return v.series_id === sr.series_id;
+      const vSeries = (v.size_series || "").trim().toLowerCase();
+      const sSeries = (sr.size_series || "").trim().toLowerCase();
+      if (vSeries && sSeries) return vSeries === sSeries;
+      return true;
+    });
     const parsed = parseFootwearSizeRange(sr.size_series || "").sizes;
     if (parsed.length > 1) {
       sr.sizes = parsed.map((sz) => {

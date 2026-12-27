@@ -72,7 +72,7 @@ export type SaveInvoiceResult = {
 };
 
 export async function saveInvoice(session: Session, input: InvoiceInput): Promise<SaveInvoiceResult> {
-  if (input.status === "issued" && !session.company.is_demo) {
+  if (input.status === "issued" && !session.company.is_demo && input.billType === "gst_invoice") {
     const missingName = !session.companyName || session.companyName.trim() === "" || session.companyName === "Not configured";
     const missingGstin = !session.settings.gstin || !session.settings.gstin.trim();
     if (missingName || missingGstin) {

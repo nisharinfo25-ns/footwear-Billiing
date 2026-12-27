@@ -193,6 +193,26 @@ export function BillingWorkspace({
   const [customerName, setCustomerName] = useState(
     draft?.customer.name ?? preselectedCust?.name ?? "",
   );
+  const [customerPhone, setCustomerPhone] = useState(
+    draft?.customer.phone ?? preselectedCust?.phone ?? "",
+  );
+  const [billingAddress, setBillingAddress] = useState(
+    draft?.customer.billingAddress ?? preselectedCust?.billing_address ?? "",
+  );
+  const [billingState, setBillingState] = useState(
+    draft?.customer.state ?? preselectedCust?.state ?? companyStateName,
+  );
+  const [billingPin, setBillingPin] = useState(
+    draft?.customer.pin ?? preselectedCust?.pin_code ?? "",
+  );
+  const [sameAsBilling, setSameAsBilling] = useState(true);
+  const [consigneeName, setConsigneeName] = useState(
+    draft?.customer.name ?? preselectedCust?.name ?? "",
+  );
+  const [shippingAddress, setShippingAddress] = useState(
+    draft?.customer.shippingAddress ?? preselectedCust?.shipping_address ?? "",
+  );
+  const [showAddressDetails, setShowAddressDetails] = useState(false);
   const [previousBalance, setPreviousBalance] = useState<number>(
     Number(preselectedCust?.outstanding ?? 0),
   );
@@ -205,6 +225,7 @@ export function BillingWorkspace({
   const [transportName, setTransportName] = useState<string>(
     draft?.transport.transporterName ?? "",
   );
+  const [vehicleNumber, setVehicleNumber] = useState<string>("");
   const [transportOpen, setTransportOpen] = useState(false);
   const [transportIdx, setTransportIdx] = useState(0);
 
@@ -280,6 +301,7 @@ export function BillingWorkspace({
 
   const customerInputRef = useRef<HTMLInputElement>(null);
   const transportInputRef = useRef<HTMLInputElement>(null);
+  const vehicleInputRef = useRef<HTMLInputElement>(null);
   const productInputRef = useRef<HTMLInputElement>(null);
   const amountReceivedRef = useRef<HTMLInputElement>(null);
   const seriesCatalogRef = useRef<SeriesSearchRow[]>([]);
@@ -554,8 +576,14 @@ export function BillingWorkspace({
     [calculations],
   );
 
-  const addDiscNum = Math.max(0, Number(additionalDiscount) || 0);
-  const netBillAmount = Math.max(0, Number(totals.grandTotal) - addDiscNum);
+  const netBillAmount = Math.max(0, Number(totals.grandTotal));
+  const roundOffNum = Number(totals.roundOff ?? 0);
+  const roundOffFormatted =
+    roundOffNum > 0
+      ? `+${plainINR(roundOffNum, 2)}`
+      : roundOffNum < 0
+        ? `-${plainINR(Math.abs(roundOffNum), 2)}`
+        : plainINR(0, 2);
   const receivedNum = Math.max(0, Number(amountReceived) || 0);
   const netOutstanding = previousBalance + netBillAmount - receivedNum;
   const totalPairs = lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
@@ -566,13 +594,35 @@ export function BillingWorkspace({
     }
   }, [netBillAmount, paymentType, receivedTouched]);
 
+  function selectCustomerOption(c: CustomerOption) {
+    setCustomerId(c.id);
+    setCustomerName(c.name);
+    setCustomerPhone(c.phone ?? "");
+    setBillingAddress(c.billing_address ?? "");
+    setBillingState(c.state ?? companyStateName);
+    setBillingPin(c.pin_code ?? "");
+    setConsigneeName(c.name);
+    setShippingAddress(c.shipping_address ?? c.billing_address ?? "");
+    setPreviousBalance(Number(c.outstanding ?? 0));
+    setCustomerOpen(false);
+    focusAndSelect(transportInputRef.current);
+  }
+
   function clearBill() {
     setDraftId(null);
     setCustomerId(null);
     setCustomerName("");
+    setCustomerPhone("");
+    setBillingAddress("");
+    setBillingState(companyStateName);
+    setBillingPin("");
+    setSameAsBilling(true);
+    setConsigneeName("");
+    setShippingAddress("");
     setPreviousBalance(0);
     setTransporterId("");
     setTransportName("");
+    setVehicleNumber("");
     setLines([]);
     setPaymentType("cash");
     setAmountReceived("0");
@@ -653,28 +703,30 @@ export function BillingWorkspace({
           id: customerId,
           name: finalCustomerName,
           gstin: "",
-          phone: "",
+          phone: customerPhone.trim(),
           email: "",
-          billingAddress: "",
-          shippingAddress: "",
-          billingState: companyStateName,
+          billingAddress: billingAddress.trim(),
+          shippingAddress: (sameAsBilling ? billingAddress : shippingAddress).trim(),
+          billingState: billingState.trim() || companyStateName,
           billingStateCode: companyStateCode,
-          billingPin: "",
-          shippingState: companyStateName,
+          billingPin: billingPin.trim(),
+          shippingState: billingState.trim() || companyStateName,
           shippingStateCode: companyStateCode,
-          shippingPin: "",
+          shippingPin: billingPin.trim(),
         },
-        placeOfSupply: companyStateName,
+        placeOfSupply: billingState.trim() || companyStateName,
         placeOfSupplyCode: companyStateCode,
         paymentType,
         amountReceived: receivedNum,
         additionalCharges: 0,
-        additionalChargesLabel: "Additional Discount",
+        additionalChargesLabel: "",
         notes,
         ewayPlan: "not_required",
         transport: {
           transporterId: transporterId || null,
           transporterName: transportName.trim(),
+          vehicleNumber: vehicleNumber.trim(),
+          deliveryLocation: (sameAsBilling ? finalCustomerName : consigneeName.trim() || finalCustomerName),
         },
         items: lines.map((line) => ({
           productId: line.productId,
@@ -833,9 +885,9 @@ export function BillingWorkspace({
       {activeTab === "sales" ? (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_350px]">
           <div className="space-y-4">
-            {/* Only Customer Name, Transport Name, and Bill Date */}
+            {/* Customer Name, Transport Name, Vehicle Number, and Bill Date */}
             <section className="card p-4">
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
                 <div className="relative">
                   <label className="label">Customer Name *</label>
                   <input
@@ -850,6 +902,12 @@ export function BillingWorkspace({
                       const exact = customers.find((c) => c.name.toLowerCase() === val.trim().toLowerCase());
                       if (exact) {
                         setCustomerId(exact.id);
+                        setCustomerPhone(exact.phone ?? "");
+                        setBillingAddress(exact.billing_address ?? "");
+                        setBillingState(exact.state ?? companyStateName);
+                        setBillingPin(exact.pin_code ?? "");
+                        setConsigneeName(exact.name);
+                        setShippingAddress(exact.shipping_address ?? exact.billing_address ?? "");
                         setPreviousBalance(Number(exact.outstanding ?? 0));
                       } else {
                         setCustomerId(null);
@@ -870,12 +928,11 @@ export function BillingWorkspace({
                         e.preventDefault();
                         const pick = customerOpen ? filteredCustomers[customerIdx] : null;
                         if (pick) {
-                          setCustomerId(pick.id);
-                          setCustomerName(pick.name);
-                          setPreviousBalance(Number(pick.outstanding ?? 0));
+                          selectCustomerOption(pick);
+                        } else {
+                          setCustomerOpen(false);
+                          focusAndSelect(transportInputRef.current);
                         }
-                        setCustomerOpen(false);
-                        focusAndSelect(transportInputRef.current);
                       } else if (e.key === "Escape") {
                         setCustomerOpen(false);
                       }
@@ -887,16 +944,13 @@ export function BillingWorkspace({
                         <button
                           key={c.id}
                           type="button"
+                          ref={(el) => {
+                            if (idx === customerIdx && el) el.scrollIntoView({ block: "nearest" });
+                          }}
                           className={`flex w-full items-center justify-between border-b border-ink-100 px-3 py-2 text-left text-[12.5px] ${
                             idx === customerIdx ? "bg-gold-50" : "hover:bg-ink-50"
                           }`}
-                          onClick={() => {
-                            setCustomerId(c.id);
-                            setCustomerName(c.name);
-                            setPreviousBalance(Number(c.outstanding ?? 0));
-                            setCustomerOpen(false);
-                            focusAndSelect(transportInputRef.current);
-                          }}
+                          onClick={() => selectCustomerOption(c)}
                         >
                           <span className="font-semibold text-ink-900">{c.name}</span>
                           <span className="text-[11px] text-ink-500">
@@ -921,6 +975,9 @@ export function BillingWorkspace({
                       setTransportName(val);
                       const exact = transporters.find((t) => t.name.toLowerCase() === val.trim().toLowerCase());
                       setTransporterId(exact ? exact.id : "");
+                      if (exact && !vehicleNumber && exact.vehicles?.[0]) {
+                        setVehicleNumber(exact.vehicles[0]);
+                      }
                       setTransportOpen(true);
                       setTransportIdx(0);
                     }}
@@ -938,9 +995,10 @@ export function BillingWorkspace({
                         if (pick) {
                           setTransporterId(pick.id);
                           setTransportName(pick.name);
+                          if (!vehicleNumber && pick.vehicles?.[0]) setVehicleNumber(pick.vehicles[0]);
                         }
                         setTransportOpen(false);
-                        focusAndSelect(productInputRef.current);
+                        focusAndSelect(vehicleInputRef.current);
                       } else if (e.key === "Escape") {
                         setTransportOpen(false);
                       }
@@ -952,14 +1010,18 @@ export function BillingWorkspace({
                         <button
                           key={t.id}
                           type="button"
+                          ref={(el) => {
+                            if (idx === transportIdx && el) el.scrollIntoView({ block: "nearest" });
+                          }}
                           className={`flex w-full items-center justify-between border-b border-ink-100 px-3 py-2 text-left text-[12.5px] ${
                             idx === transportIdx ? "bg-gold-50" : "hover:bg-ink-50"
                           }`}
                           onClick={() => {
                             setTransporterId(t.id);
                             setTransportName(t.name);
+                            if (!vehicleNumber && t.vehicles?.[0]) setVehicleNumber(t.vehicles[0]);
                             setTransportOpen(false);
-                            focusAndSelect(productInputRef.current);
+                            focusAndSelect(vehicleInputRef.current);
                           }}
                         >
                           <span className="font-semibold text-ink-900">{t.name}</span>
@@ -970,7 +1032,33 @@ export function BillingWorkspace({
                 </div>
 
                 <div>
-                  <label className="label">Bill Date *</label>
+                  <label className="label">Vehicle Number</label>
+                  <input
+                    ref={vehicleInputRef}
+                    className="input uppercase"
+                    placeholder="e.g. TN-01-AB-1234"
+                    value={vehicleNumber}
+                    onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        focusAndSelect(productInputRef.current);
+                      }
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label className="label">Bill Date *</label>
+                    <button
+                      type="button"
+                      className="mb-1 text-[10.5px] font-semibold text-[#155EEF] hover:underline"
+                      onClick={() => setShowAddressDetails((v) => !v)}
+                    >
+                      {showAddressDetails ? "Hide Address" : "+ Address / Consignee"}
+                    </button>
+                  </div>
                   <input
                     type="date"
                     className="input"
@@ -979,6 +1067,73 @@ export function BillingWorkspace({
                   />
                 </div>
               </div>
+
+              {showAddressDetails ? (
+                <div className="mt-3 grid grid-cols-1 gap-3 border-t border-ink-100 pt-3 md:grid-cols-2">
+                  <div className="space-y-2 rounded-md border border-ink-200 bg-ink-50/40 p-2.5">
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-ink-700">
+                      Receiver / Billed To (Optional)
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        className="input h-8 text-[12px] sm:col-span-2"
+                        placeholder="Billing Address"
+                        value={billingAddress}
+                        onChange={(e) => setBillingAddress(e.target.value)}
+                      />
+                      <input
+                        className="input h-8 text-[12px]"
+                        placeholder="City / State"
+                        value={billingState}
+                        onChange={(e) => setBillingState(e.target.value)}
+                      />
+                      <input
+                        className="input h-8 text-[12px]"
+                        placeholder="Pincode"
+                        value={billingPin}
+                        onChange={(e) => setBillingPin(e.target.value)}
+                      />
+                      <input
+                        className="input h-8 text-[12px] sm:col-span-2"
+                        placeholder="Mobile Number"
+                        value={customerPhone}
+                        onChange={(e) => setCustomerPhone(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-2 rounded-md border border-ink-200 bg-ink-50/40 p-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wide text-ink-700">
+                        Consignee / Delivered To
+                      </span>
+                      <label className="flex items-center gap-1.5 text-[11px] font-medium text-ink-700">
+                        <input
+                          type="checkbox"
+                          checked={sameAsBilling}
+                          onChange={(e) => setSameAsBilling(e.target.checked)}
+                        />
+                        Same as Billing Address
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2">
+                      <input
+                        className="input h-8 text-[12px]"
+                        placeholder="Consignee Name"
+                        disabled={sameAsBilling}
+                        value={sameAsBilling ? customerName : consigneeName}
+                        onChange={(e) => setConsigneeName(e.target.value)}
+                      />
+                      <input
+                        className="input h-8 text-[12px]"
+                        placeholder="Delivery Address"
+                        disabled={sameAsBilling}
+                        value={sameAsBilling ? billingAddress : shippingAddress}
+                        onChange={(e) => setShippingAddress(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : null}
             </section>
 
             {/* Series-Wise Product Search & Entry Table */}
@@ -1048,6 +1203,9 @@ export function BillingWorkspace({
                           <button
                             key={row.key}
                             type="button"
+                            ref={(el) => {
+                              if (index === activeResult && el) el.scrollIntoView({ block: "nearest" });
+                            }}
                             className={`flex w-full items-center justify-between gap-3 border-b border-ink-100 px-3 py-2 text-left last:border-b-0 ${
                               index === activeResult ? "bg-gold-50" : "hover:bg-ink-50"
                             }`}
@@ -1162,6 +1320,7 @@ export function BillingWorkspace({
                                           (qNum > 0 && (missingVar || lowStock)) ? "border-red-500 text-red-700" : ""
                                         }`}
                                         value={sq.qty}
+                                        onFocus={(e) => e.currentTarget.select()}
                                         onChange={(e) => updateSizeQty(line.key, sIdx, e.target.value)}
                                         onKeyDown={(e) => {
                                           if (e.key === "Enter") {
@@ -1207,6 +1366,7 @@ export function BillingWorkspace({
                                 !(Number(line.rate) > 0) ? "border-amber-500 bg-amber-50/40" : ""
                               }`}
                               value={line.rate}
+                              onFocus={(e) => e.currentTarget.select()}
                               onChange={(e) => updateLine(line.key, { rate: e.target.value })}
                               onKeyDown={(e) => {
                                 if (e.key === "Enter") {
@@ -1233,6 +1393,7 @@ export function BillingWorkspace({
                               step="0.01"
                               className="input h-8 w-[62px] px-1.5 text-[11px]"
                               value={line.discount}
+                              onFocus={(e) => e.currentTarget.select()}
                               onChange={(e) => updateLine(line.key, { discount: e.target.value })}
                               onKeyDown={(e) => {
                                 if (e.key === "Enter") {
@@ -1274,29 +1435,21 @@ export function BillingWorkspace({
               <div className="card-body space-y-3">
                 <div className="space-y-1.5 text-[12.5px]">
                   <div className="flex justify-between">
-                    <span className="text-ink-500">Total Pairs</span>
-                    <span className="font-semibold text-ink-900">{totalPairs}</span>
+                    <span className="text-ink-500">Total Quantity</span>
+                    <span className="font-semibold text-ink-900">{totalPairs} pairs</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-ink-500">Subtotal</span>
+                    <span className="text-ink-500">Total Amount</span>
                     <span className="font-semibold">{inr(totals.subtotal)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-ink-500">Line Discount</span>
+                    <span className="text-ink-500">Total Discount</span>
                     <span className="font-semibold">{inr(totals.discountTotal)}</span>
                   </div>
-                </div>
-
-                <div>
-                  <label className="label">Additional Discount (₹)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    className="input h-9"
-                    value={additionalDiscount}
-                    onChange={(e) => setAdditionalDiscount(e.target.value)}
-                  />
+                  <div className="flex justify-between">
+                    <span className="text-ink-500">Round Off</span>
+                    <span className="font-semibold">{roundOffFormatted}</span>
+                  </div>
                 </div>
 
                 <div className="rounded-md border border-gold-300 bg-gold-50 px-3 py-2.5">
