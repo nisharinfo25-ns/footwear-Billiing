@@ -30,7 +30,9 @@ export type CompanySettings = {
     show_terms?: boolean;
     show_transport?: boolean;
     copies?: number;
+    software_display_name?: string | null;
   };
+  software_display_name?: string | null;
   units: {
     pairs?: string;
     box?: string;
@@ -56,6 +58,7 @@ export type Session = {
   user: SessionUser;
   companyId: string;
   companyName: string;
+  softwareDisplayName: string;
   logoUrl: string | null;
   company: { id: string; name: string; is_demo: boolean };
   settings: CompanySettings;

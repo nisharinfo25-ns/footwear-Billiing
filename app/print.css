@@ -48,6 +48,102 @@
   box-sizing: border-box;
 }
 
+/* ---------- Compact aligned Size / Qty grid inside Size column ---------- */
+.inv-size-cell {
+  vertical-align: middle !important;
+  padding-top: 1.2mm !important;
+  padding-bottom: 1.2mm !important;
+}
+
+.inv-size-qty-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 2.5mm;
+}
+
+.inv-size-qty-labels {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex-shrink: 0;
+  line-height: 1.35;
+}
+
+.inv-sq-label-top {
+  font-weight: 700;
+  font-size: 6.8pt;
+  color: #111;
+}
+
+.inv-sq-label-bot {
+  font-weight: 400;
+  font-size: 6.8pt;
+  color: #333;
+}
+
+.inv-size-qty-pairs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1.2mm 2.8mm;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.inv-size-qty-pair {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: center;
+  min-width: 5mm;
+  line-height: 1.35;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.inv-sq-size {
+  display: block;
+  width: 100%;
+  text-align: center;
+  font-weight: 700;
+  font-size: 7.2pt;
+  color: #000;
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-sq-qty {
+  display: block;
+  width: 100%;
+  text-align: center;
+  font-weight: 400;
+  font-size: 7.2pt;
+  color: #111;
+  font-variant-numeric: tabular-nums;
+}
+
+.a4-sheet.a5-sheet .inv-size-qty-wrap {
+  gap: 1.8mm;
+}
+
+.a4-sheet.a5-sheet .inv-size-qty-pairs {
+  gap: 1mm 2mm;
+}
+
+.a4-sheet.a5-sheet .inv-size-qty-pair {
+  min-width: 4.2mm;
+}
+
+.a4-sheet.a5-sheet .inv-sq-label-top,
+.a4-sheet.a5-sheet .inv-sq-label-bot {
+  font-size: 6.2pt;
+}
+
+.a4-sheet.a5-sheet .inv-sq-size,
+.a4-sheet.a5-sheet .inv-sq-qty {
+  font-size: 6.5pt;
+}
+
 /* ---------- 3-section invoice header ---------- */
 .inv-top-3col {
   display: grid;

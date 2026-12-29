@@ -47,6 +47,7 @@ export function AppShell({
   email,
   role,
   companyName,
+  softwareDisplayName,
   logoUrl,
   gstin,
 }: {
@@ -55,10 +56,12 @@ export function AppShell({
   email: string;
   role: Role;
   companyName: string;
+  softwareDisplayName: string;
   logoUrl: string | null;
   gstin: string | null;
   pendingEway?: number;
 }) {
+  const displayName = (softwareDisplayName || "").trim() || companyName || "Footwear Billing Software";
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -107,11 +110,11 @@ export function AppShell({
         <div className="flex h-[60px] items-center justify-between border-b border-white/10 px-3">
           {!collapsed ? (
             <Link href="/dashboard" className="min-w-0 flex-1">
-              <BrandMark name={companyName} logoUrl={logoUrl} dark compact />
+              <BrandMark name={displayName} logoUrl={logoUrl} dark compact />
             </Link>
           ) : (
             <Link href="/dashboard" className="mx-auto flex h-9 w-9 items-center justify-center rounded-md bg-[#155EEF] text-xs font-bold text-white">
-              {companyName.slice(0, 2).toUpperCase()}
+              {displayName.slice(0, 2).toUpperCase()}
             </Link>
           )}
           <button
@@ -129,8 +132,10 @@ export function AppShell({
 
         {!collapsed ? (
           <div className="border-b border-white/10 px-3.5 py-2.5">
-            <div className="truncate text-[12px] font-semibold text-slate-100">{companyName}</div>
-            <div className="mt-0.5 text-[10.5px] text-slate-400">{gstin ? `GSTIN: ${gstin}` : "GSTIN not configured"}</div>
+            <div className="truncate text-[12px] font-semibold text-slate-100">{displayName}</div>
+            <div className="mt-0.5 truncate text-[10.5px] text-slate-400">
+              {companyName !== displayName ? companyName : gstin ? `GSTIN: ${gstin}` : "Wholesale Billing"}
+            </div>
           </div>
         ) : null}
 
@@ -195,7 +200,7 @@ export function AppShell({
           </button>
 
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="hidden text-[12px] text-slate-400 sm:inline">{companyName}</span>
+            <span className="hidden text-[12px] font-medium text-slate-500 sm:inline">{displayName}</span>
             <span className="hidden text-slate-300 sm:inline">/</span>
             <span className="truncate text-[13.5px] font-semibold text-[#101828]">
               {current?.label ?? "Dashboard"}

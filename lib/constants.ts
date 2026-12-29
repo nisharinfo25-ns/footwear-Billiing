@@ -44,11 +44,11 @@ export function stateName(code?: string | null) {
 
 export const PAYMENT_METHODS = [
   { value: "cash", label: "Cash" },
+  { value: "credit", label: "Credit" },
+  { value: "card", label: "Card" },
   { value: "upi", label: "UPI" },
   { value: "bank", label: "Bank Transfer" },
-  { value: "card", label: "Card" },
-  { value: "cheque", label: "Cheque" },
-  { value: "credit", label: "Credit" },
+  { value: "split", label: "Split Payment" },
 ] as const;
 
 export const PAYMENT_TYPE_LABELS: Record<string, string> = {
@@ -58,6 +58,7 @@ export const PAYMENT_TYPE_LABELS: Record<string, string> = {
   card: "Card",
   cheque: "Cheque",
   credit: "Credit",
+  split: "Split Payment",
 };
 
 export const EWAY_STATUS_LABELS: Record<string, string> = {

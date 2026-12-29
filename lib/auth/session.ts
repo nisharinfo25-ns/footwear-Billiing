@@ -48,6 +48,21 @@ function fallbackSettings(companyId: string): CompanySettings {
   };
 }
 
+function resolveSoftwareDisplayName(
+  companyName: string | null | undefined,
+  settings: Partial<CompanySettings> | null | undefined,
+): string {
+  const explicit =
+    settings?.software_display_name ||
+    settings?.print_preferences?.software_display_name ||
+    "";
+  const cleaned = String(explicit).trim();
+  if (cleaned) return cleaned;
+  const fallback = String(companyName ?? "").trim();
+  if (fallback && fallback !== "Not configured") return fallback;
+  return "Footwear Billing Software";
+}
+
 export const getSession = cache(async (): Promise<Session | null> => {
   if (isSupabaseConfigured()) {
     try {
@@ -97,6 +112,7 @@ export const getSession = cache(async (): Promise<Session | null> => {
         },
         companyId: profile.company_id,
         companyName: company.name,
+        softwareDisplayName: resolveSoftwareDisplayName(company.name, settings),
         logoUrl: settings.logo_url,
         company: { id: company.id, name: company.name, is_demo: company.is_demo },
         settings,
@@ -142,6 +158,7 @@ export const getSession = cache(async (): Promise<Session | null> => {
     },
     companyId: profile.company_id,
     companyName: company.name,
+    softwareDisplayName: resolveSoftwareDisplayName(company.name, settings),
     logoUrl: settings.logo_url,
     company,
     settings,
@@ -160,6 +177,7 @@ export async function isAdmin(): Promise<boolean> {
 
 export async function getPublicBranding(): Promise<{
   companyName: string;
+  softwareDisplayName: string;
   logoUrl: string | null;
   city: string | null;
   state: string | null;
@@ -170,8 +188,11 @@ export async function getPublicBranding(): Promise<{
       const supabase = createSupabaseAnonClient();
       const { data, error } = await supabase.rpc("get_login_branding");
       if (error || !data) return null;
+      const companyName = String(data.companyName || "Footwear Wholesale Billing");
+      const softwareDisplayName = String(data.softwareDisplayName || companyName || "Footwear Billing Software").trim();
       return {
-        companyName: String(data.companyName || "Footwear Wholesale Billing"),
+        companyName,
+        softwareDisplayName,
         logoUrl: data.logoUrl ?? null,
         city: data.city ?? null,
         state: data.state ?? null,
@@ -188,17 +209,20 @@ export async function getPublicBranding(): Promise<{
       logo_url: string | null;
       city: string | null;
       state: string | null;
+      print_preferences: Record<string, any> | null;
       profile_count: string | number;
     }>(
-      `select c.name, cs.logo_url, cs.city, cs.state,
+      `select c.name, cs.logo_url, cs.city, cs.state, cs.print_preferences,
               (select count(*) from profiles p)::int as profile_count
          from companies c
          left join company_settings cs on cs.company_id = c.id
          order by c.created_at asc limit 1`,
     );
     if (!row) return null;
+    const swName = String(row.print_preferences?.software_display_name || "").trim();
     return {
       companyName: row.name,
+      softwareDisplayName: swName || (row.name !== "Not configured" ? row.name : "Footwear Billing Software"),
       logoUrl: row.logo_url,
       city: row.city,
       state: row.state,

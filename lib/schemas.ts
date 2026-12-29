@@ -68,8 +68,17 @@ export const invoiceInputSchema = z.object({
   }),
   placeOfSupply: z.string().trim().max(80).optional().default(""),
   placeOfSupplyCode: z.string().trim().max(2).optional().default(""),
-  paymentType: z.enum(["cash", "upi", "bank", "card", "cheque", "credit"]),
+  paymentType: z.enum(["cash", "upi", "bank", "card", "cheque", "credit", "split"]),
   amountReceived: z.coerce.number().min(0).optional().default(0),
+  splitPayments: z
+    .array(
+      z.object({
+        method: z.enum(["cash", "card", "upi", "bank"]),
+        amount: z.coerce.number().min(0).max(100000000),
+      }),
+    )
+    .optional()
+    .default([]),
   additionalCharges: z.coerce.number().min(0).optional().default(0),
   additionalChargesLabel: z.string().trim().max(80).optional().default("Freight / Other Charges"),
   notes: z.string().trim().max(1200).optional().default(""),
@@ -161,6 +170,7 @@ export const transporterInputSchema = z.object({
 
 export const settingsInputSchema = z.object({
   companyName: z.string().trim().min(2, "Business name is required.").max(160),
+  softwareDisplayName: z.string().trim().max(120).optional().default(""),
   addressLine1: z.string().trim().max(300).optional().default(""),
   addressLine2: z.string().trim().max(300).optional().default(""),
   city: z.string().trim().max(100).optional().default(""),

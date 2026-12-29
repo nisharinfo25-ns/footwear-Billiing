@@ -211,7 +211,7 @@ export default async function DashboardPage() {
     <div className="page-wrap">
       <PageHeader
         title={`Welcome, ${session.user.name.split(" ")[0]}`}
-        subtitle={`${session.companyName} · ${formatDate(today)}`}
+        subtitle={`${session.softwareDisplayName} · ${formatDate(today)}`}
         actions={
           <div className="flex flex-wrap gap-2">
             <Link href="/billing" className="btn-primary btn-sm">

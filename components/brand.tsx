@@ -38,7 +38,7 @@ export function BrandMark({
           {name || "Footwear Billing Software"}
         </div>
         <div className={cn("text-[10px] font-semibold uppercase tracking-[0.14em]", dark ? "text-gold-400" : "text-gold-700")}>
-          GST Billing Suite
+          Wholesale Billing Suite
         </div>
       </div>
     </div>

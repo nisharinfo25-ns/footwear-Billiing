@@ -98,16 +98,44 @@ function formatSalesBillProductName(item: InvoiceItem) {
   return art ? `${nameWithColour} / ${art}` : nameWithColour;
 }
 
-function formatSalesBillSizes(item: InvoiceItem) {
+function getSortedSizeAllocations(item: InvoiceItem): Array<{ size: string; qty: string }> {
   const allocs = Array.isArray(item.size_allocations)
     ? item.size_allocations
         .filter((sa) => Number(sa.quantity) > 0)
         .sort((a, b) => String(a.size).localeCompare(String(b.size), undefined, { numeric: true }))
     : [];
   if (allocs.length > 0) {
-    return allocs.map((sa) => `${sa.size}×${qty(sa.quantity)}`).join(", ");
+    return allocs.map((sa) => ({
+      size: String(sa.size).trim(),
+      qty: qty(sa.quantity),
+    }));
   }
-  return item.size || "-";
+  const fallbackSize = String(item.size || "").trim();
+  if (!fallbackSize || fallbackSize === "-") return [];
+  return [{ size: fallbackSize, qty: qty(item.quantity) }];
+}
+
+function SizeQtyGrid({ item }: { item: InvoiceItem }) {
+  const pairs = getSortedSizeAllocations(item);
+  if (pairs.length === 0) {
+    return <span>{item.size || "-"}</span>;
+  }
+  return (
+    <div className="inv-size-qty-wrap">
+      <div className="inv-size-qty-labels">
+        <span className="inv-sq-label-top">Size</span>
+        <span className="inv-sq-label-bot">Qty</span>
+      </div>
+      <div className="inv-size-qty-pairs">
+        {pairs.map((p, idx) => (
+          <div key={`${p.size}-${idx}`} className="inv-size-qty-pair">
+            <span className="inv-sq-size">{p.size}</span>
+            <span className="inv-sq-qty">{p.qty}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function formatDiscPercent(value: InvoiceItem["discount_percent"]) {
@@ -341,8 +369,8 @@ export function InvoiceDocument({
                       <tr key={item.id ?? item.line_no}>
                         <td className="ctr">{item.line_no}</td>
                         <td>{formatSalesBillProductName(item)}</td>
-                        <td style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>
-                          {formatSalesBillSizes(item)}
+                        <td className="inv-size-cell">
+                          <SizeQtyGrid item={item} />
                         </td>
                         <td className="num">{qty(item.quantity)}</td>
                         <td className="num">{rate(item.rate)}</td>

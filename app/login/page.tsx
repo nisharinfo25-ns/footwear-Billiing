@@ -23,9 +23,11 @@ export default async function LoginPage({
   const branding = await getPublicBranding();
   const params = await searchParams;
   const displayName =
-    branding?.companyName && branding.companyName !== "Not configured"
-      ? branding.companyName
-      : "Footwear Billing Software";
+    branding?.softwareDisplayName && branding.softwareDisplayName !== "Not configured"
+      ? branding.softwareDisplayName
+      : branding?.companyName && branding.companyName !== "Not configured"
+        ? branding.companyName
+        : "Footwear Billing Software";
 
   return (
     <div className="grid min-h-screen bg-[#f4f4f5] lg:grid-cols-[1.05fr_1fr]">
@@ -80,9 +82,7 @@ export default async function LoginPage({
             </div>
             <h2 className="text-[26px] font-bold tracking-tight text-ink-900">Sign in to billing</h2>
             <p className="mt-1 text-[13px] text-ink-500">
-              {branding?.companyName && branding.companyName !== "Not configured"
-                ? `Authorised access for ${branding.companyName}.`
-                : "Authorised access for Footwear Billing Software."}
+              {`Authorised access for ${displayName}.`}
             </p>
           </div>
 

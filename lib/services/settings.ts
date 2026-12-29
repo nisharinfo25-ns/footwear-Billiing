@@ -31,6 +31,7 @@ export async function saveSettings(session: Session, input: SettingsInput) {
   const printPreferences = {
     ...(session.settings.print_preferences ?? {}),
     ...(input.printPreferences ?? {}),
+    software_display_name: (input.softwareDisplayName ?? "").trim() || null,
     paper_size: "A4",
     eway_mode_demo: true,
   };
@@ -90,6 +91,7 @@ export async function saveSettings(session: Session, input: SettingsInput) {
     const mergedPrint = {
       ...(current[0]?.print_preferences ?? {}),
       ...(input.printPreferences ?? {}),
+      software_display_name: (input.softwareDisplayName ?? "").trim() || null,
       paper_size: "A4",
       eway_mode_demo: true,
     };

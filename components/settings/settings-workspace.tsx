@@ -73,6 +73,7 @@ type PrintForm = {
 
 type SettingsForm = {
   companyName: string;
+  softwareDisplayName: string;
   addressLine1: string;
   addressLine2: string;
   city: string;
@@ -138,6 +139,10 @@ const ACTION_LABELS: Record<string, string> = {
 function initialForm(settings: CompanySettings, companyName: string): SettingsForm {
   return {
     companyName,
+    softwareDisplayName:
+      settings.software_display_name ??
+      settings.print_preferences?.software_display_name ??
+      "",
     addressLine1: settings.address_line1 ?? "",
     addressLine2: settings.address_line2 ?? "",
     city: settings.city ?? "",
@@ -246,6 +251,7 @@ export function SettingsWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           companyName: form.companyName,
+          softwareDisplayName: form.softwareDisplayName.trim(),
           addressLine1: form.addressLine1,
           addressLine2: form.addressLine2,
           city: form.city,
@@ -289,6 +295,10 @@ export function SettingsWorkspace({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Could not save the settings.");
+      const nextTitle = form.softwareDisplayName.trim() || form.companyName.trim() || "Footwear Billing Software";
+      if (typeof document !== "undefined") {
+        document.title = `Business Settings | ${nextTitle}`;
+      }
       toast("Business settings saved.");
       router.refresh();
     } catch (err) {
@@ -446,6 +456,19 @@ export function SettingsWorkspace({
               </div>
             </div>
             <div className="card-body grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="label">Software Display Name</label>
+                <input
+                  className="input"
+                  value={form.softwareDisplayName}
+                  onChange={(e) => update("softwareDisplayName", e.target.value)}
+                  placeholder="e.g. SONIK FOOTWEAR"
+                  maxLength={120}
+                />
+                <p className="mt-1 text-[11px] text-ink-400">
+                  Shown in the header, sidebar, dashboard, browser tab title, and login page. Leave blank to fall back to Business Name.
+                </p>
+              </div>
               <div className="sm:col-span-2">
                 <label className="label">Business / Firm name *</label>
                 <input className="input" value={form.companyName} onChange={(e) => update("companyName", e.target.value)} />

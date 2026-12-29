@@ -281,8 +281,13 @@ export function BillingWorkspace({
   );
 
   const [paymentType, setPaymentType] = useState(draft?.paymentType ?? "cash");
-  const [amountReceived, setAmountReceived] = useState(draft?.amountReceived ?? "0");
-  const [receivedTouched, setReceivedTouched] = useState(Boolean(draft));
+  const [amountReceived, setAmountReceived] = useState(draft?.amountReceived ?? "0.00");
+  const [splitAmounts, setSplitAmounts] = useState<{
+    cash: string;
+    card: string;
+    upi: string;
+    bank: string;
+  }>({ cash: "", card: "", upi: "", bank: "" });
   const [additionalDiscount, setAdditionalDiscount] = useState(draft?.additionalCharges ?? "0");
   const [notes, setNotes] = useState(draft?.notes ?? "");
 
@@ -303,7 +308,14 @@ export function BillingWorkspace({
   const transportInputRef = useRef<HTMLInputElement>(null);
   const vehicleInputRef = useRef<HTMLInputElement>(null);
   const productInputRef = useRef<HTMLInputElement>(null);
+  const paymentModeRef = useRef<HTMLSelectElement>(null);
   const amountReceivedRef = useRef<HTMLInputElement>(null);
+  const splitCashRef = useRef<HTMLInputElement>(null);
+  const splitCardRef = useRef<HTMLInputElement>(null);
+  const splitUpiRef = useRef<HTMLInputElement>(null);
+  const splitBankRef = useRef<HTMLInputElement>(null);
+  const completeBillBtnRef = useRef<HTMLButtonElement>(null);
+  const savingGuardRef = useRef(false);
   const seriesCatalogRef = useRef<SeriesSearchRow[]>([]);
   const searchCacheRef = useRef<Map<string, SeriesSearchRow[]>>(new Map());
   const searchReqIdRef = useRef(0);
@@ -584,15 +596,80 @@ export function BillingWorkspace({
       : roundOffNum < 0
         ? `-${plainINR(Math.abs(roundOffNum), 2)}`
         : plainINR(0, 2);
-  const receivedNum = Math.max(0, Number(amountReceived) || 0);
-  const netOutstanding = previousBalance + netBillAmount - receivedNum;
+
+  const parseNonNeg = (val: string) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const splitTotalReceived =
+    Math.round(
+      (parseNonNeg(splitAmounts.cash) +
+        parseNonNeg(splitAmounts.card) +
+        parseNonNeg(splitAmounts.upi) +
+        parseNonNeg(splitAmounts.bank)) *
+        100,
+    ) / 100;
+
+  const isFullPaymentMode = ["cash", "card", "upi", "bank"].includes(paymentType);
+  const receivedNum =
+    paymentType === "credit"
+      ? 0
+      : paymentType === "split"
+        ? Math.min(netBillAmount, splitTotalReceived)
+        : isFullPaymentMode
+          ? netBillAmount
+          : Math.min(netBillAmount, parseNonNeg(amountReceived));
+  const splitOverpayment = paymentType === "split" && splitTotalReceived > netBillAmount + 0.005;
+  const currentBillOutstanding = Math.max(0, Math.round((netBillAmount - receivedNum) * 100) / 100);
+  const netOutstanding = previousBalance + currentBillOutstanding;
   const totalPairs = lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
 
-  useEffect(() => {
-    if (!receivedTouched) {
-      setAmountReceived(paymentType === "credit" ? "0" : netBillAmount.toFixed(2));
+  function handlePaymentModeChange(nextMode: string) {
+    setPaymentType(nextMode);
+    if (nextMode === "credit") {
+      setAmountReceived("0.00");
+      setSplitAmounts({ cash: "", card: "", upi: "", bank: "" });
+    } else if (["cash", "card", "upi", "bank"].includes(nextMode)) {
+      setAmountReceived(netBillAmount.toFixed(2));
+      setSplitAmounts({ cash: "", card: "", upi: "", bank: "" });
+    } else if (nextMode === "split") {
+      setAmountReceived("0.00");
+      setSplitAmounts({ cash: "", card: "", upi: "", bank: "" });
+      window.requestAnimationFrame(() => focusAndSelect(splitCashRef.current));
     }
-  }, [netBillAmount, paymentType, receivedTouched]);
+  }
+
+  function updateSplitField(field: "cash" | "card" | "upi" | "bank", rawVal: string) {
+    if (rawVal === "") {
+      setSplitAmounts((prev) => ({ ...prev, [field]: "" }));
+      return;
+    }
+    const parsed = Number(rawVal);
+    if (!Number.isFinite(parsed) || parsed < 0) return;
+    setSplitAmounts((prev) => {
+      const otherTotal =
+        (field === "cash" ? 0 : parseNonNeg(prev.cash)) +
+        (field === "card" ? 0 : parseNonNeg(prev.card)) +
+        (field === "upi" ? 0 : parseNonNeg(prev.upi)) +
+        (field === "bank" ? 0 : parseNonNeg(prev.bank));
+      const maxAllowed = Math.max(0, Math.round((netBillAmount - otherTotal) * 100) / 100);
+      if (parsed > maxAllowed && netBillAmount > 0) {
+        toast(`Amount capped at remaining balance ${inr(maxAllowed)} to prevent overpayment.`, "error");
+        return { ...prev, [field]: maxAllowed.toFixed(2) };
+      }
+      return { ...prev, [field]: rawVal };
+    });
+  }
+
+  useEffect(() => {
+    if (paymentType === "credit") {
+      setAmountReceived("0.00");
+    } else if (["cash", "card", "upi", "bank"].includes(paymentType)) {
+      setAmountReceived(netBillAmount.toFixed(2));
+    } else if (paymentType === "split") {
+      setAmountReceived(Math.min(netBillAmount, splitTotalReceived).toFixed(2));
+    }
+  }, [netBillAmount, paymentType, splitTotalReceived]);
 
   function selectCustomerOption(c: CustomerOption) {
     setCustomerId(c.id);
@@ -625,8 +702,8 @@ export function BillingWorkspace({
     setVehicleNumber("");
     setLines([]);
     setPaymentType("cash");
-    setAmountReceived("0");
-    setReceivedTouched(false);
+    setAmountReceived("0.00");
+    setSplitAmounts({ cash: "", card: "", upi: "", bank: "" });
     setAdditionalDiscount("0");
     setNotes("");
     setProductQuery("");
@@ -648,6 +725,7 @@ export function BillingWorkspace({
   }
 
   async function save(status: "draft" | "issued", printAfter = false) {
+    if (savingGuardRef.current || busy !== null) return;
     const finalCustomerName = customerName.trim() || "Walk-in Customer";
     if (!lines.length) {
       toast("Add at least one product series to the bill.", "error");
@@ -655,6 +733,11 @@ export function BillingWorkspace({
     }
     if (lines.some((line) => !(Number(line.qty) > 0))) {
       toast("Every product row must have total quantity greater than zero.", "error");
+      return;
+    }
+    if (status === "issued" && paymentType === "split" && splitOverpayment) {
+      toast("Total split payment cannot exceed the Grand Total.", "error");
+      focusAndSelect(splitCashRef.current);
       return;
     }
     if (status === "issued") {
@@ -682,15 +765,15 @@ export function BillingWorkspace({
     }
     if (
       status === "issued" &&
-      netBillAmount - receivedNum > 0.01 &&
-      finalCustomerName.toLowerCase() === "walk-in customer" &&
-      !customerId
+      (paymentType === "credit" || currentBillOutstanding > 0.01) &&
+      (!customerId && finalCustomerName.toLowerCase() === "walk-in customer")
     ) {
-      toast("Enter a Customer Name for credit or partial-payment bills.", "error");
+      toast("Select a Customer for credit or partial-payment bills.", "error");
       focusAndSelect(customerInputRef.current);
       return;
     }
 
+    savingGuardRef.current = true;
     setBusy(status);
     try {
       const payload = {
@@ -718,6 +801,12 @@ export function BillingWorkspace({
         placeOfSupplyCode: companyStateCode,
         paymentType,
         amountReceived: receivedNum,
+        splitPayments:
+          paymentType === "split"
+            ? (["cash", "card", "upi", "bank"] as const)
+                .map((m) => ({ method: m, amount: parseNonNeg(splitAmounts[m]) }))
+                .filter((sp) => sp.amount > 0)
+            : [],
         additionalCharges: 0,
         additionalChargesLabel: "",
         notes,
@@ -781,6 +870,7 @@ export function BillingWorkspace({
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not save the bill.", "error");
     } finally {
+      savingGuardRef.current = false;
       setBusy(null);
     }
   }
@@ -806,7 +896,7 @@ export function BillingWorkspace({
       } else if (e.key === "F8") {
         e.preventDefault();
         setActiveTab("sales");
-        focusAndSelect(amountReceivedRef.current);
+        paymentModeRef.current?.focus();
       } else if (e.key === "F9") {
         e.preventDefault();
         if (activeTab === "sales") void save("issued");
@@ -1464,42 +1554,112 @@ export function BillingWorkspace({
 
                 <div>
                   <label className="label">Payment Mode</label>
-                  <select className="select h-9" value={paymentType} onChange={(e) => setPaymentType(e.target.value)}>
+                  <select
+                    ref={paymentModeRef}
+                    data-enter-handled="true"
+                    className="select h-9"
+                    value={paymentType}
+                    onChange={(e) => handlePaymentModeChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (paymentType === "split") {
+                          focusAndSelect(splitCashRef.current);
+                        } else {
+                          completeBillBtnRef.current?.focus();
+                        }
+                      }
+                    }}
+                  >
                     {PAYMENT_METHODS.map((m) => (
                       <option key={m.value} value={m.value}>{m.label}</option>
                     ))}
                   </select>
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between">
-                    <label className="label">Amount Received</label>
-                    <button
-                      type="button"
-                      className="mb-1 text-[10px] font-semibold text-gold-700 hover:underline"
-                      onClick={() => {
-                        setAmountReceived(netBillAmount.toFixed(2));
-                        setReceivedTouched(true);
-                      }}
-                    >
-                      Full amount
-                    </button>
+                {paymentType === "split" ? (
+                  <div className="space-y-2 rounded-md border border-ink-200 bg-ink-50/70 p-2.5">
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-ink-600">
+                      Split Payment Breakdown
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { key: "cash", label: "Cash", ref: splitCashRef, next: splitCardRef },
+                          { key: "card", label: "Card", ref: splitCardRef, next: splitUpiRef },
+                          { key: "upi", label: "UPI", ref: splitUpiRef, next: splitBankRef },
+                          { key: "bank", label: "Bank Transfer", ref: splitBankRef, next: null },
+                        ] as const
+                      ).map((field) => (
+                        <div key={field.key}>
+                          <label className="mb-0.5 block text-[11px] font-semibold text-ink-700">
+                            {field.label}
+                          </label>
+                          <input
+                            ref={field.ref}
+                            data-enter-handled="true"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            placeholder="0.00"
+                            className="input h-8 bg-white text-[12px] font-semibold"
+                            value={splitAmounts[field.key]}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onChange={(e) => updateSplitField(field.key, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (field.next?.current) {
+                                  focusAndSelect(field.next.current);
+                                } else {
+                                  completeBillBtnRef.current?.focus();
+                                }
+                              }
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex justify-between border-t border-ink-200 pt-1.5 text-[11.5px] font-semibold">
+                      <span className="text-ink-600">Total Received</span>
+                      <span className="text-emerald-700">{inr(receivedNum)}</span>
+                    </div>
+                    <div className="flex justify-between text-[11.5px] font-semibold">
+                      <span className="text-ink-600">Credit Balance</span>
+                      <span className={currentBillOutstanding > 0 ? "text-red-700" : "text-emerald-700"}>
+                        {inr(currentBillOutstanding)}
+                      </span>
+                    </div>
                   </div>
-                  <input
-                    ref={amountReceivedRef}
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    className="input h-9"
-                    value={amountReceived}
-                    onChange={(e) => {
-                      setAmountReceived(e.target.value);
-                      setReceivedTouched(true);
-                    }}
-                  />
-                </div>
+                ) : (
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label className="label">Amount Received</label>
+                      <span className="mb-1 text-[10px] font-semibold text-ink-500">
+                        {paymentType === "credit" ? "Auto: Credit Bill" : "Auto: Full Payment"}
+                      </span>
+                    </div>
+                    <input
+                      ref={amountReceivedRef}
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      readOnly
+                      className="input h-9 bg-ink-50 font-semibold text-ink-900"
+                      value={receivedNum.toFixed(2)}
+                    />
+                  </div>
+                )}
 
                 <div className="rounded-md border border-ink-200 bg-ink-50 px-3 py-2 text-[12px] space-y-1">
+                  <div className="flex justify-between text-ink-600">
+                    <span>Current Bill Outstanding</span>
+                    <span className={currentBillOutstanding > 0 ? "font-semibold text-red-700" : "font-semibold text-emerald-700"}>
+                      {inr(currentBillOutstanding)}
+                    </span>
+                  </div>
                   <div className="flex justify-between text-ink-600">
                     <span>Previous Balance</span>
                     <span>{inr(previousBalance)}</span>
@@ -1517,7 +1677,13 @@ export function BillingWorkspace({
                   <input className="input h-8" value={notes} onChange={(e) => setNotes(e.target.value)} />
                 </div>
 
-                <button type="button" className="btn-primary h-10 w-full" onClick={() => save("issued")} disabled={busy !== null}>
+                <button
+                  ref={completeBillBtnRef}
+                  type="button"
+                  className="btn-primary h-10 w-full"
+                  onClick={() => save("issued")}
+                  disabled={busy !== null}
+                >
                   {busy === "issued" ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />} Complete Bill (F9)
                 </button>
               </div>

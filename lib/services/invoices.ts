@@ -106,11 +106,34 @@ export async function saveInvoice(session: Session, input: InvoiceInput): Promis
   });
 
   const grandTotal = d(totals.grandTotal);
+  const rawSplit = Array.isArray(input.splitPayments) ? input.splitPayments : [];
+  const activeSplits =
+    input.paymentType === "split"
+      ? rawSplit
+          .map((sp) => ({ method: sp.method, amount: round2(d(sp.amount)) }))
+          .filter((sp) => sp.amount.greaterThan(0))
+      : [];
+
   let received = d(totals.amountReceived);
+  if (input.paymentType === "credit") {
+    received = d(0);
+  } else if (input.paymentType === "split") {
+    received = activeSplits.reduce((sum, sp) => sum.plus(sp.amount), d(0));
+    if (received.greaterThan(grandTotal.plus("0.01"))) {
+      throw new ServiceError("Total split payment cannot exceed the Grand Total.", 400);
+    }
+  } else if (input.status === "issued" && received.isZero() && ["cash", "card", "upi", "bank"].includes(input.paymentType)) {
+    received = grandTotal;
+  }
+
   if (received.greaterThan(grandTotal)) received = grandTotal;
   if (received.isNegative()) received = d(0);
   const balanceDue = round2(grandTotal.minus(received));
-  const paymentStatus = paymentStatusFor(grandTotal, received, input.paymentType);
+  const paymentStatus = paymentStatusFor(grandTotal, received, input.paymentType === "split" ? "credit" : input.paymentType);
+  const rpcPaymentType =
+    input.paymentType === "split"
+      ? activeSplits[0]?.method ?? "credit"
+      : input.paymentType;
 
   const transport = input.transport
     ? {
@@ -146,7 +169,7 @@ export async function saveInvoice(session: Session, input: InvoiceInput): Promis
         linkedSalesId: input.linkedSalesId ?? null,
         invoiceDate: input.invoiceDate,
         ewayPlan: input.ewayPlan || "none",
-        paymentType: input.paymentType,
+        paymentType: rpcPaymentType,
         paymentStatus,
         placeOfSupply: input.placeOfSupply || input.customer.billingState || null,
         placeOfSupplyCode: input.placeOfSupplyCode || input.customer.billingStateCode || null,
@@ -227,11 +250,50 @@ export async function saveInvoice(session: Session, input: InvoiceInput): Promis
       throw new ServiceError(error.message, status);
     }
 
+    const isDup = Boolean(data.duplicate);
+    const savedId = String(data.id);
+
+    if (
+      !isDup &&
+      input.status === "issued" &&
+      input.paymentType === "split" &&
+      !input.linkedSalesId
+    ) {
+      await supabase
+        .from("invoices")
+        .update({ payment_type: "split" })
+        .eq("id", savedId)
+        .eq("company_id", session.companyId);
+
+      if (activeSplits.length > 0) {
+        await supabase
+          .from("payments")
+          .delete()
+          .eq("company_id", session.companyId)
+          .eq("invoice_id", savedId)
+          .eq("source", "invoice");
+
+        const splitRows = activeSplits.map((sp) => ({
+          company_id: session.companyId,
+          invoice_id: savedId,
+          customer_id: input.customer.id || null,
+          amount: Number(sp.amount.toFixed(2)),
+          method: sp.method,
+          reference: data.invoiceNumber ?? null,
+          paid_at: input.invoiceDate,
+          source: "invoice",
+          notes: `Split payment (${sp.method.toUpperCase()}) with bill`,
+          created_by: session.user.id,
+        }));
+        await supabase.from("payments").insert(splitRows);
+      }
+    }
+
     return {
-      id: String(data.id),
+      id: savedId,
       invoiceNumber: data.invoiceNumber ?? null,
       status: data.status === "draft" ? "draft" : "issued",
-      duplicate: Boolean(data.duplicate),
+      duplicate: isDup,
     };
   }
 
@@ -488,7 +550,25 @@ export async function saveInvoice(session: Session, input: InvoiceInput): Promis
         }
       }
 
-      if (received.greaterThan(0)) {
+      if (input.paymentType === "split" && activeSplits.length > 0) {
+        for (const sp of activeSplits) {
+          await tx.query(
+            `insert into payments (company_id, invoice_id, customer_id, amount, method, reference, paid_at, source, notes, created_by)
+             values ($1,$2,$3,$4,$5,$6,$7,'invoice',$8,$9)`,
+            [
+              session.companyId,
+              invoiceId,
+              input.customer.id || null,
+              sp.amount.toFixed(2),
+              sp.method,
+              invoiceNumber,
+              input.invoiceDate,
+              `Split payment (${sp.method.toUpperCase()}) with bill`,
+              session.user.id,
+            ],
+          );
+        }
+      } else if (received.greaterThan(0) && input.paymentType !== "credit") {
         await tx.query(
           `insert into payments (company_id, invoice_id, customer_id, amount, method, reference, paid_at, source, notes, created_by)
            values ($1,$2,$3,$4,$5,$6,$7,'invoice',$8,$9)`,
@@ -497,7 +577,7 @@ export async function saveInvoice(session: Session, input: InvoiceInput): Promis
             invoiceId,
             input.customer.id || null,
             received.toFixed(2),
-            input.paymentType === "credit" ? "adjustment" : input.paymentType,
+            input.paymentType,
             invoiceNumber,
             input.invoiceDate,
             "Amount received with invoice",
